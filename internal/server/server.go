@@ -28,6 +28,7 @@ type Server struct {
 	blobs        BlobStore
 	management   *management
 	capabilities *SecurityAdapter
+	loginLimits  *loginLimiter
 }
 
 type Option func(*Server)
@@ -36,7 +37,7 @@ func WithRepository(repo Repository) Option { return func(s *Server) { s.repo = 
 func WithStorage(blobs BlobStore) Option    { return func(s *Server) { s.blobs = blobs } }
 
 func New(cfg *config.Config, auth AuthService, options ...Option) *Server {
-	s := &Server{cfg: cfg, auth: auth}
+	s := &Server{cfg: cfg, auth: auth, loginLimits: newLoginLimiter(loginAttemptsPerWindow, loginWindow, loginIPCapacity)}
 	for _, option := range options {
 		option(s)
 	}
@@ -171,6 +172,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "invalid origin")
 		return
 	}
+	if s.auth == nil {
+		fail(w, http.StatusServiceUnavailable, "security unavailable")
+		return
+	}
+	ip := clientIP(r)
+	if retry, audit := s.loginLimits.take(ip); retry > 0 {
+		if audit {
+			s.auditLogin(r.Context(), ip, http.StatusTooManyRequests)
+		}
+		rateLimited(w, retry)
+		return
+	}
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -178,12 +191,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	if s.auth == nil {
-		fail(w, http.StatusServiceUnavailable, "security unavailable")
-		return
-	}
-	session, err := s.auth.Login(r.Context(), body.Username, body.Password, clientIP(r), r.UserAgent())
+	session, err := s.auth.Login(r.Context(), body.Username, body.Password, ip, r.UserAgent())
 	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			s.auditLogin(r.Context(), ip, http.StatusUnauthorized)
+		}
 		respondError(w, err)
 		return
 	}
@@ -260,7 +272,7 @@ func (s *Server) setSession(w http.ResponseWriter, r *http.Request, session Sess
 	if s.cfg != nil {
 		secure = secure || strings.HasPrefix(strings.ToLower(s.cfg.Runtime().PublicURL), "https://")
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: session.Token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, Expires: session.ExpiresAt, MaxAge: maxAge})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: session.Token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, Expires: session.ExpiresAt, MaxAge: maxAge})
 }
 
 func validPath(u *url.URL) bool {
@@ -341,7 +353,9 @@ func respondError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalid):
 		fail(w, http.StatusBadRequest, "invalid request")
 	case errors.Is(err, ErrRateLimited):
-		fail(w, http.StatusTooManyRequests, "rate limit exceeded")
+		// Security token buckets reset at the next UTC minute boundary.
+		now := time.Now()
+		rateLimited(w, now.Truncate(time.Minute).Add(time.Minute).Sub(now))
 	case errors.Is(err, context.Canceled):
 		fail(w, http.StatusRequestTimeout, "request canceled")
 	default:

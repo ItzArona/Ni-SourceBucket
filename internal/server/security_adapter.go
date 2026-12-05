@@ -51,6 +51,14 @@ func (a *SecurityAdapter) Login(ctx context.Context, user, password, ip, userAge
 	}
 	return Session{Token: raw, CSRF: a.csrf(raw), Username: identity.Username, ExpiresAt: time.Now().Add(24 * time.Hour)}, nil
 }
+
+func (a *SecurityAdapter) recordLoginAudit(ctx context.Context, ip string, status int) error {
+	action := "login.failure"
+	if status == 429 {
+		action = "login.rate_limit"
+	}
+	return securityError(a.service.RecordAudit(ctx, domain.Audit{Actor: "anonymous", Action: action, Resource: "auth/login", IP: ip, Status: status}))
+}
 func (a *SecurityAdapter) Authenticate(ctx context.Context, c Credentials) (Principal, error) {
 	raw, source := c.APIKey, security.AuthAPIKey
 	if c.Session != "" {
@@ -148,6 +156,32 @@ func (a *SecurityAdapter) CreateProject(ctx context.Context, p domain.Project) (
 	v, err := a.service.CreateProject(ctx, actor, p)
 	return v, securityError(err)
 }
+
+// patchProject is a write operation, not a read capability. The internal merge
+// never escapes before UpdateProject revalidates the actor and audits the write.
+func (a *SecurityAdapter) patchProject(ctx context.Context, id string, patch projectPatch) (domain.Project, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	principal, _ := requestPrincipal(ctx)
+	if err := a.service.Authorize(ctx, actor, security.ActionProjectsWrite, id, principal.ip); err != nil {
+		return domain.Project{}, securityError(err)
+	}
+	project, err := a.store.GetProject(ctx, id)
+	if err != nil {
+		return domain.Project{}, securityError(err)
+	}
+	project, err = patch.apply(project)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	updated, err := a.service.UpdateProject(ctx, actor, id, project)
+	if err != nil {
+		return domain.Project{}, securityError(err)
+	}
+	return updated, nil
+}
 func (a *SecurityAdapter) UpdateProject(ctx context.Context, p domain.Project) (domain.Project, error) {
 	actor, err := actorFromContext(ctx)
 	if err != nil {
@@ -209,6 +243,18 @@ func (a *SecurityAdapter) PublishVersion(ctx context.Context, v domain.Version) 
 		defer cancel()
 		_ = a.store.DeleteVersion(cleanup, created.ProjectID, created.ID)
 		return v, securityError(err)
+	}
+	return published, nil
+}
+
+func (a *SecurityAdapter) publishExistingVersion(ctx context.Context, version domain.Version) (domain.Version, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return domain.Version{}, err
+	}
+	published, err := a.service.PublishVersion(ctx, actor, version.ProjectID, version.ID)
+	if err != nil {
+		return domain.Version{}, securityError(err)
 	}
 	return published, nil
 }

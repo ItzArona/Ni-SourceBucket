@@ -165,24 +165,17 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	success(w, http.StatusCreated, project)
 }
 
-func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string) {
-	project, err := s.repo.GetProject(r.Context(), id)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	var patch struct {
-		Slug        *string   `json:"slug"`
-		Name        *string   `json:"name"`
-		Summary     *string   `json:"summary"`
-		Description *string   `json:"description"`
-		Type        *string   `json:"type"`
-		Icon        *string   `json:"icon"`
-		Tags        *[]string `json:"tags"`
-	}
-	if !decodeJSON(w, r, &patch) {
-		return
-	}
+type projectPatch struct {
+	Slug        *string   `json:"slug"`
+	Name        *string   `json:"name"`
+	Summary     *string   `json:"summary"`
+	Description *string   `json:"description"`
+	Type        *string   `json:"type"`
+	Icon        *string   `json:"icon"`
+	Tags        *[]string `json:"tags"`
+}
+
+func (patch projectPatch) apply(project domain.Project) (domain.Project, error) {
 	if patch.Slug != nil {
 		project.Slug = *patch.Slug
 	}
@@ -205,10 +198,31 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 		project.Tags = *patch.Tags
 	}
 	if !validProject(project) {
-		fail(w, http.StatusBadRequest, "invalid project fields")
+		return domain.Project{}, ErrInvalid
+	}
+	return project, nil
+}
+
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string) {
+	var patch projectPatch
+	if !decodeJSON(w, r, &patch) {
 		return
 	}
-	project, err = s.repo.UpdateProject(r.Context(), project)
+	var project domain.Project
+	var err error
+	if repo, ok := s.repo.(interface {
+		patchProject(context.Context, string, projectPatch) (domain.Project, error)
+	}); ok {
+		project, err = repo.patchProject(r.Context(), id, patch)
+	} else {
+		project, err = s.repo.GetProject(r.Context(), id)
+		if err == nil {
+			project, err = patch.apply(project)
+		}
+		if err == nil {
+			project, err = s.repo.UpdateProject(r.Context(), project)
+		}
+	}
 	if err != nil {
 		respondError(w, err)
 		return
@@ -403,13 +417,26 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 }
 
 func (s *Server) versionsRoute(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.authorize(w, r, "", ""); !ok {
+		return
+	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/versions/"), "/")
 	id := parts[0]
 	if !identifier.MatchString(id) {
 		fail(w, http.StatusBadRequest, "invalid version ID")
 		return
 	}
-	if _, _, ok := s.authorize(w, r, "", ""); !ok {
+	download := len(parts) == 2 && parts[1] == "download"
+	if len(parts) != 1 && !download {
+		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	if download {
+		if !method(w, r, http.MethodGet) {
+			return
+		}
+	} else if r.Method != http.MethodGet && r.Method != http.MethodDelete {
+		allowedMethods(w, "GET, DELETE")
 		return
 	}
 	if s.repo == nil {
@@ -422,39 +449,29 @@ func (s *Server) versionsRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := "versions:read"
-	if len(parts) == 2 && parts[1] == "download" {
+	if download {
 		action = "download"
-	}
-	if r.Method == http.MethodDelete {
+	} else if r.Method == http.MethodDelete {
 		action = "versions:delete"
 	}
 	if _, _, ok := s.authorize(w, r, action, version.ProjectID); !ok {
 		return
 	}
-	if len(parts) == 2 && parts[1] == "download" {
-		if method(w, r, http.MethodGet) {
-			s.download(w, r, version)
-		}
+	if download {
+		s.download(w, r, version)
 		return
 	}
-	if len(parts) != 1 {
-		fail(w, http.StatusNotFound, "not found")
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
+	if r.Method == http.MethodGet {
 		success(w, http.StatusOK, version)
-	case http.MethodDelete:
-		removed, err := s.repo.DeleteVersion(r.Context(), id)
-		if err != nil {
-			respondError(w, err)
-			return
-		}
-		s.cleanupObject(removed.Storage)
-		success(w, http.StatusOK, map[string]bool{"deleted": true})
-	default:
-		allowedMethods(w, "GET, DELETE")
+		return
 	}
+	removed, err := s.repo.DeleteVersion(r.Context(), id)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	s.cleanupObject(removed.Storage)
+	success(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (s *Server) download(w http.ResponseWriter, r *http.Request, version domain.Version) {
@@ -564,11 +581,34 @@ func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, part
 		return
 	}
 	if len(parts) < 4 || len(parts) > 5 || !identifier.MatchString(parts[1]) || !identifier.MatchString(parts[3]) {
-		fail(w, 400, "invalid project or version ID")
+		fail(w, http.StatusBadRequest, "invalid project or version ID")
+		return
+	}
+	action := "versions:read"
+	if len(parts) == 5 {
+		switch parts[4] {
+		case "download":
+			if !method(w, r, http.MethodGet) {
+				return
+			}
+			action = "download"
+		case "publish":
+			if !method(w, r, http.MethodPost) {
+				return
+			}
+			action = "versions:write"
+		default:
+			fail(w, http.StatusNotFound, "not found")
+			return
+		}
+	} else if r.Method == http.MethodDelete {
+		action = "versions:delete"
+	} else if r.Method != http.MethodGet {
+		allowedMethods(w, "GET, DELETE")
 		return
 	}
 	if s.repo == nil {
-		fail(w, 503, "database unavailable")
+		fail(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
 	version, err := s.repo.GetVersion(r.Context(), parts[3])
@@ -577,51 +617,40 @@ func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, part
 		return
 	}
 	if version.ProjectID != parts[1] {
-		fail(w, 404, "not found")
+		fail(w, http.StatusNotFound, "not found")
 		return
-	}
-	action := "versions:read"
-	if r.Method == http.MethodDelete {
-		action = "versions:delete"
-	}
-	if len(parts) == 5 && parts[4] == "download" {
-		action = "download"
-	}
-	if len(parts) == 5 && parts[4] == "publish" {
-		action = "versions:write"
 	}
 	if _, _, ok := s.authorize(w, r, action, version.ProjectID); !ok {
 		return
 	}
 	if len(parts) == 5 {
-		switch parts[4] {
-		case "download":
-			if method(w, r, http.MethodGet) {
-				s.download(w, r, version)
-			}
-		case "publish":
-			// Upload commits and publishes atomically from the client's perspective.
-			// This confirmation endpoint is idempotent and never recreates a blob.
-			if method(w, r, http.MethodPost) {
-				success(w, http.StatusOK, version)
-			}
-		default:
-			fail(w, 404, "not found")
-		}
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		success(w, http.StatusOK, version)
-	case http.MethodDelete:
-		removed, err := s.repo.DeleteVersion(r.Context(), version.ID)
-		if err != nil {
-			respondError(w, err)
+		if parts[4] == "download" {
+			s.download(w, r, version)
 			return
 		}
-		s.cleanupObject(removed.Storage)
-		success(w, http.StatusOK, map[string]bool{"deleted": true})
-	default:
-		allowedMethods(w, "GET, DELETE")
+		// Publish the existing row through the service: repeated confirmation is
+		// idempotent and a stored draft can recover without recreating its blob.
+		if publisher, ok := s.repo.(interface {
+			publishExistingVersion(context.Context, domain.Version) (domain.Version, error)
+		}); ok {
+			version, err = publisher.publishExistingVersion(r.Context(), version)
+			if err != nil {
+				respondError(w, err)
+				return
+			}
+		}
+		success(w, http.StatusOK, version)
+		return
 	}
+	if r.Method == http.MethodGet {
+		success(w, http.StatusOK, version)
+		return
+	}
+	removed, err := s.repo.DeleteVersion(r.Context(), version.ID)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	s.cleanupObject(removed.Storage)
+	success(w, http.StatusOK, map[string]bool{"deleted": true})
 }

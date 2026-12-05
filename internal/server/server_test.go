@@ -88,7 +88,7 @@ func TestLoginCookieAndCSRF(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode || cookies[0].Path != "/" {
 		t.Fatalf("unsafe cookie: %+v", cookies)
 	}
 	if strings.Contains(w.Body.String(), "session-secret") {

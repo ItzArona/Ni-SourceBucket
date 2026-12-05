@@ -238,21 +238,28 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	value := domain.GitHubConfig{AuthMode: input.AuthMode, Repo: input.Repo, Branch: input.Branch, AppID: input.AppID, InstallationID: input.InstallationID, Token: old.Token, PrivateKey: old.PrivateKey}
-	// Omitted secret fields preserve credentials. Explicit empty strings clear them.
-	if input.Token != nil {
+	mode := input.AuthMode
+	if mode == "" {
+		mode = old.AuthMode
+	}
+	value := domain.GitHubConfig{AuthMode: mode, Repo: input.Repo, Branch: input.Branch, AppID: input.AppID, InstallationID: input.InstallationID}
+	// Match Service.SetGitHub: omitted or blank secrets preserve credentials only
+	// in the same mode. Explicit mode="none" is the disconnect/erase operation.
+	if mode == old.AuthMode {
+		value.Token, value.PrivateKey = old.Token, old.PrivateKey
+	}
+	if input.Token != nil && *input.Token != "" {
 		value.Token = *input.Token
 	}
-	if input.PrivateKey != nil {
+	if input.PrivateKey != nil && *input.PrivateKey != "" {
 		value.PrivateKey = *input.PrivateKey
 	}
-	if value.AuthMode == "none" {
-		value.Token, value.PrivateKey = "", ""
-	}
-	if value.AuthMode == "pat" {
+	switch mode {
+	case "none":
+		value = domain.GitHubConfig{AuthMode: "none"}
+	case "pat":
 		value.PrivateKey, value.AppID, value.InstallationID = "", "", ""
-	}
-	if value.AuthMode == "app" {
+	case "app":
 		value.Token = ""
 	}
 	if err := m.github.SetGitHub(value); err != nil {
