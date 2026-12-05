@@ -39,6 +39,9 @@ func New(db *database.Store, cfg *config.Config) (*Service, error) {
 	if (cfg.InitAdminUser == "") != (cfg.InitAdminPass == "") {
 		return nil, fmt.Errorf("%w: both preset admin fields are required", ErrInvalid)
 	}
+	if err := s.bootstrapSettings(context.Background()); err != nil {
+		return nil, err
+	}
 	if cfg.InitAdminUser != "" {
 		status, err := s.BootstrapStatus(context.Background())
 		if err != nil {
@@ -177,7 +180,7 @@ func (s *Service) issueSession(ctx context.Context, tx *sql.Tx, userID, ip, user
 	if err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sessions(id,secret_hash,user_id,created_at,expires_at,last_used_at,ip,user_agent) VALUES(?,?,?,?,?,?,?,?)`, id, hash[:], userID, now, now+int64((24*time.Hour)/time.Second), now, ip, userAgent)
+	_, err = tx.ExecContext(ctx, `INSERT INTO sessions(id,secret_hash,user_id,created_at,expires_at,last_used_at,ip,user_agent) VALUES(?,?,?,?,?,?,?,?)`, id, hash[:], userID, now, now+int64(SessionTTL/time.Second), now, ip, userAgent)
 	return raw, err
 }
 
@@ -248,7 +251,7 @@ func (s *Service) Logout(ctx context.Context, actor Actor, credential string) er
 	return tx.Commit()
 }
 
-func constantHashEqual(a, b [32]byte) bool { return a == b }
+func constantHashEqual(a, b [32]byte) bool { return equalBytes(a[:], b[:]) }
 
 type queryExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)

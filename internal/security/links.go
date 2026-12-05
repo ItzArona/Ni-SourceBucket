@@ -2,6 +2,8 @@ package security
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"ni-sourcebucket/internal/domain"
@@ -72,6 +74,14 @@ func (s *Service) CreateSignedLink(ctx context.Context, actor Actor, projectID, 
 		if policy.ExpiresAt < in.ExpiresAt || !contains(policy.ProjectIDs, "*") && !contains(policy.ProjectIDs, projectID) {
 			return domain.SignedLink{}, "", ErrForbidden
 		}
+	} else {
+		var expiresAt int64
+		if err := tx.QueryRowContext(ctx, "SELECT expires_at FROM sessions WHERE secret_hash=? AND revoked=0", actor.credential[:]).Scan(&expiresAt); err != nil {
+			return domain.SignedLink{}, "", ErrUnauthorized
+		}
+		if in.ExpiresAt > expiresAt {
+			return domain.SignedLink{}, "", ErrForbidden
+		}
 	}
 	id, err := newID("lnk_")
 	if err != nil {
@@ -114,7 +124,10 @@ func (s *Service) ResolveSignedLink(ctx context.Context, raw, ip string) (domain
 	var revoked int
 	err = tx.QueryRowContext(ctx, `SELECT version_id,project_id,created_by,creator_secret_hash,creator_is_api,expires_at,max_uses,uses,created_at,revoked FROM signed_links WHERE id=? AND secret_hash=?`, id, secretHash[:]).Scan(&link.VersionID, &link.ProjectID, &link.CreatedBy, &creatorHash, &creatorIsAPI, &link.ExpiresAt, &link.MaxUses, &link.Uses, &link.CreatedAt, &revoked)
 	if err != nil {
-		return domain.Version{}, ErrUnauthorized
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Version{}, ErrUnauthorized
+		}
+		return domain.Version{}, err
 	}
 	if revoked != 0 || link.ExpiresAt <= s.now().Unix() || link.Uses >= link.MaxUses {
 		return domain.Version{}, ErrUnauthorized
@@ -134,7 +147,11 @@ func (s *Service) ResolveSignedLink(ctx context.Context, raw, ip string) (domain
 	if creatorIsAPI != 0 {
 		user.ID, user.Username, user.Role, policy, err = s.lookupToken(ctx, tx, ch)
 	} else {
-		err = tx.QueryRowContext(ctx, "SELECT u.id,u.username,u.role,c.id FROM sessions c JOIN users u ON u.id=c.user_id WHERE c.secret_hash=? AND c.revoked=0 AND c.expires_at>? AND u.revoked=0", ch[:], s.now().Unix()).Scan(&user.ID, &user.Username, &user.Role, &creator.SessionID)
+		var sessionExpiry int64
+		err = tx.QueryRowContext(ctx, "SELECT u.id,u.username,u.role,c.id,c.expires_at FROM sessions c JOIN users u ON u.id=c.user_id WHERE c.secret_hash=? AND c.revoked=0 AND c.expires_at>? AND u.revoked=0", ch[:], s.now().Unix()).Scan(&user.ID, &user.Username, &user.Role, &creator.SessionID, &sessionExpiry)
+		if err == nil && sessionExpiry < link.ExpiresAt {
+			return domain.Version{}, ErrUnauthorized
+		}
 	}
 	if err != nil || user.ID != link.CreatedBy {
 		return domain.Version{}, ErrUnauthorized

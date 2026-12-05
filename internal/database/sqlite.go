@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,17 +33,43 @@ func Open(path string) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("database path is required")
 	}
-	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	// This entry point accepts file names, not arbitrary SQLite DSNs: an
+	// untrusted _pragma parameter could execute additional SQL on connection.
+	if strings.HasPrefix(path, "file:") || strings.ContainsRune(path, 0) {
+		return nil, errors.New("database path must be a file name, not a SQLite URI")
+	}
+	dsn := ":memory:"
+	if path != ":memory:" {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
 			return nil, fmt.Errorf("create database directory: %w", err)
 		}
+		file, err := os.OpenFile(absolute, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("open database file: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return nil, err
+		}
+		uriPath := filepath.ToSlash(absolute)
+		if !strings.HasPrefix(uriPath, "/") {
+			uriPath = "/" + uriPath
+		}
+		dsn = (&url.URL{Scheme: "file", Path: uriPath}).String()
 	}
-	db, err := sql.Open("sqlite", path)
+	query := url.Values{}
+	query.Add("_pragma", "foreign_keys(1)")
+	query.Add("_pragma", "busy_timeout(5000)")
+	query.Set("_txlock", "immediate")
+	db, err := sql.Open("sqlite", dsn+"?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	// One connection makes in-memory databases deterministic and also prevents
-	// application-level transactions from observing a different SQLite handle.
+	// Every new handle receives the DSN pragmas; one connection bounds resource
+	// usage. IMMEDIATE transactions serialize read-check-write across Stores.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	store := &Store{db: db}
@@ -57,13 +84,7 @@ func (s *Store) configure() error {
 	if s == nil || s.db == nil {
 		return errors.New("nil database store")
 	}
-	pragmas := []string{
-		"PRAGMA foreign_keys = ON",
-		"PRAGMA busy_timeout = 5000",
-		"PRAGMA journal_mode = WAL",
-		"PRAGMA synchronous = NORMAL",
-	}
-	for _, pragma := range pragmas {
+	for _, pragma := range []string{"PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL"} {
 		if _, err := s.db.Exec(pragma); err != nil {
 			return fmt.Errorf("configure sqlite: %w", err)
 		}
@@ -73,6 +94,13 @@ func (s *Store) configure() error {
 		return err
 	}
 	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > 1 {
+		return errors.New("database schema is newer than this application")
+	}
 	for _, statement := range schemaStatements {
 		if _, err := tx.Exec(statement); err != nil {
 			return fmt.Errorf("apply sqlite schema: %w", err)
