@@ -18,8 +18,8 @@ func (s *Service) ListProjects(ctx context.Context, actor Actor) ([]domain.Proje
 		return nil, err
 	}
 	if actor.source == AuthAPIKey {
-		if !contains(policy.Actions, ActionProjectsRead) || !matchesIP(policy.IPAllowlist, actor.ip) {
-			return nil, ErrForbidden
+		if err := s.authorizeTx(ctx, tx, actor, ActionProjectsRead, "", actor.ip, false); err != nil {
+			return nil, err
 		}
 		projects, err := s.store.Repository(tx).ListProjectsByIDs(ctx, policy.ProjectIDs)
 		if err != nil {
