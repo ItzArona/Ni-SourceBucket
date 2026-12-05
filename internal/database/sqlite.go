@@ -51,6 +51,12 @@ func Open(path string) (*Store, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open database file: %w", err)
 		}
+		// OpenFile's mode does not restrict an existing Unix database. Windows
+		// deployments must also provision a private ACL on the database directory.
+		if err := file.Chmod(0o600); err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("restrict database file permissions: %w", err)
+		}
 		if err := file.Close(); err != nil {
 			return nil, err
 		}

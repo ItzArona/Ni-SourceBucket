@@ -170,7 +170,11 @@ func TestProjectListsRespectEmptyAndWhitelistedTokenScopes(t *testing.T) {
 			t.Fatal(err)
 		}
 		projects, err := s.ListProjects(ctx, actor)
-		if err != nil {
+		if len(scope) == 0 {
+			if !errors.Is(err, ErrForbidden) {
+				t.Fatal("empty scope has no collection permission", err)
+			}
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		want := len(scope)

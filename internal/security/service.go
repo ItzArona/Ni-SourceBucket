@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +26,7 @@ type Service struct {
 	signing   []byte
 	dummyHash string
 	now       func() time.Time
+	runtimeMu sync.Mutex
 }
 
 func New(db *database.Store, cfg *config.Config) (*Service, error) {

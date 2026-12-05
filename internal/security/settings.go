@@ -46,10 +46,15 @@ func (s *Service) UpdateRuntime(ctx context.Context, actor Actor, in config.Runt
 	if err := config.ValidateRuntime(in); err != nil {
 		return fmt.Errorf("%w: invalid runtime settings", ErrInvalid)
 	}
+	in.PublicURL = strings.TrimRight(in.PublicURL, "/")
+	in.TrustedProxies = append([]string{}, in.TrustedProxies...)
 	encoded, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
+	// Commit order must also be the order of publication to the active snapshot.
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
 	tx, err := s.store.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -142,7 +147,7 @@ func (s *Service) SetGitHub(ctx context.Context, actor Actor, in domain.GitHubCo
 		return err
 	}
 	if in.AuthMode == "" {
-		in.AuthMode = "none"
+		in.AuthMode = previous.AuthMode
 	}
 	if in.AuthMode == "none" {
 		in = domain.GitHubConfig{AuthMode: "none"}
