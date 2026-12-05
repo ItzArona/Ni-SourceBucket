@@ -200,7 +200,7 @@ def link(admin, project_id, version_id, uses=1):
 
 
 def browser_checks(runtime, username, password, project, fixture, channel, artifacts):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=channel, headless=True)
@@ -276,9 +276,18 @@ def browser_checks(runtime, username, password, project, fixture, channel, artif
             page.wait_for_load_state("networkidle")
             page.get_by_role("button", name="\u6253\u5f00\u5bfc\u822a", exact=True).click()
             page.get_by_role("navigation").wait_for(state="visible")
+            expect(page.locator('.sidebar.is-open')).to_have_css('left', '0px')
             if artifacts:
-                page.screenshot(path=str(artifacts / "mobile-navigation.png"), full_page=True)
+                page.screenshot(path=str(artifacts / "mobile-navigation.png"), full_page=False)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile app overflows horizontally"
+            page.locator('.sidebar nav a[href="/app/projects"]').click()
+            page.wait_for_url("**/app/projects")
+            page.wait_for_load_state("networkidle")
+            expect(page.locator('.sidebar')).to_have_css('left', '-250px')
+            page.get_by_text(project["name"], exact=True).first.wait_for()
+            if artifacts:
+                page.screenshot(path=str(artifacts / "mobile-projects.png"), full_page=True)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile projects overflow horizontally"
             assert not errors, "Mobile browser JavaScript error"
             mobile.close()
         finally:
