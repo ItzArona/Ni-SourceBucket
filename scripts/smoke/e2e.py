@@ -87,7 +87,7 @@ class Client:
         assert self.csrf, "Login omitted CSRF token"
         cookie = next(cookie for cookie in self.cookies if cookie.name == "nsb_session")
         assert cookie.has_nonstandard_attr("HttpOnly"), "Session is not HttpOnly"
-        assert cookie.get_nonstandard_attr("SameSite").lower() == "strict", "Session SameSite is not strict"
+        assert cookie.get_nonstandard_attr("SameSite", "").lower() == "lax", "Session SameSite must match the Lax plus same-origin CSRF contract"
 
 
 def passed(name):
@@ -225,7 +225,7 @@ def browser_checks(runtime, username, password, project, fixture, channel, artif
                 page.screenshot(path=str(artifacts / "desktop-projects.png"), full_page=True)
             page.goto(runtime.base + "/app/projects/" + project["id"])
             page.wait_for_load_state("networkidle")
-            page.get_by_role("heading", name=project["name"], exact=True).wait_for()
+            page.get_by_role("heading", name=project["name"], level=1, exact=True).wait_for()
             assert "1.2.3" in page.inner_text("body"), "Published fixture is absent from UI"
 
             page.goto(runtime.base + "/app/projects?new=1")
