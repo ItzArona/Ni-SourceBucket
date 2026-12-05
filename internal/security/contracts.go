@@ -2,6 +2,7 @@ package security
 
 import (
 	"errors"
+	"time"
 
 	"ni-sourcebucket/internal/domain"
 )
@@ -94,4 +95,5 @@ type GitHubStatus struct {
 const (
 	MinPasswordBytes = 12
 	MaxPasswordBytes = 72
+	SessionTTL       = 24 * time.Hour
 )
