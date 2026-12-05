@@ -1,4 +1,5 @@
 # Binaries & build artifacts
+/bin/
 ni-sourcebucket
 ni-sourcebucket.exe
 *.exe
@@ -8,14 +9,30 @@ ni-sourcebucket.exe
 *.test
 *.out
 
-# Runtime data & local secrets
+# Runtime data & local secrets (never commit credentials or bootstrap data)
 .env
-data/
+.env.*
+!.env.example
+.vault_keys
+.nsb-env-*
+*.pem
+*.key
+*.p12
+*.pfx
+/data/
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
-# Frontend dependencies & build output (built into web/dist before go build)
-web/node_modules/
-web/dist/
+# Frontend dependencies & output; the tracked placeholder is always retained.
+/web/node_modules/
+/web/dist/*
+!/web/dist/.keep
+# .keep is tracked even when a narrower web/.gitignore ignores all of dist.
+# Build scripts restore it after Vite empties dist; generated assets stay ignored.
+
+# Worktrees, local agent state, and isolated verification artifacts
 .snow/
