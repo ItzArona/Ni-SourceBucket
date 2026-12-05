@@ -36,3 +36,5 @@ ni-sourcebucket.exe
 
 # Worktrees, local agent state, and isolated verification artifacts
 .snow/
+**/.snow-build-cache/
+/releases/
