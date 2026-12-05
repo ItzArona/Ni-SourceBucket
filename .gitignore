@@ -1,0 +1,21 @@
+# Binaries & build artifacts
+ni-sourcebucket
+ni-sourcebucket.exe
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Runtime data & local secrets
+.env
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Frontend dependencies & build output (built into web/dist before go build)
+web/node_modules/
+web/dist/
+.snow/
