@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -132,5 +133,33 @@ func TestDiagnosticsAccessTimeoutAndInvalidJWKS(t *testing.T) {
 	}
 	if _, err := transport.DialContext(context.Background(), "tcp", "10.0.0.1:8480"); err == nil {
 		t.Fatal("origin diagnostic dialed a different host")
+	}
+}
+
+func TestDiagnosticsDistinguishesBoundaryDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		runtime config.Runtime
+		status  int
+	}{
+		{"tunnel", config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}, CFRequireTunnel: true}, http.StatusForbidden},
+		{"access", config.Runtime{CFAccessTeamDomain: "https://test-team.cloudflareaccess.com", CFAccessAudience: "expected-aud"}, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := testBoundary(t, tc.runtime)
+			var healthCalls atomic.Int64
+			server := httptest.NewServer(b.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				healthCalls.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			})))
+			defer server.Close()
+			result, err := probeOrigin(context.Background(), localTestPort(t, server))
+			if err != nil || result.OK || result.StatusCode != tc.status || !strings.Contains(result.Error, "boundary/auth policy") || !strings.Contains(result.Error, "not a cloudflared startup failure") {
+				t.Fatalf("boundary denial not distinguished: %+v %v", result, err)
+			}
+			if healthCalls.Load() != 0 {
+				t.Fatal("diagnostic probe bypassed the configured boundary")
+			}
+		})
 	}
 }
