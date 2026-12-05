@@ -458,6 +458,18 @@ func (s *Server) versionsRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) download(w http.ResponseWriter, r *http.Request, version domain.Version) {
+	if guard, ok := s.repo.(interface {
+		ValidateDownload(context.Context, domain.Version) error
+	}); ok {
+		if err := guard.ValidateDownload(r.Context(), version); err != nil {
+			respondError(w, err)
+			return
+		}
+	}
+	s.streamVersion(w, r, version, true)
+}
+
+func (s *Server) streamVersion(w http.ResponseWriter, r *http.Request, version domain.Version, count bool) {
 	if s.blobs == nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
@@ -477,7 +489,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, version domain
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
 	written, err := io.CopyN(w, reader, size)
-	if err == nil && written == size {
+	if count && err == nil && written == size {
 		_ = s.repo.RecordDownload(r.Context(), version.ID)
 	}
 }

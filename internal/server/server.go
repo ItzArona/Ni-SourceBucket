@@ -22,10 +22,12 @@ const sessionCookie = "nsb_session"
 const jsonBodyLimit = int64(1 << 20)
 
 type Server struct {
-	cfg   *config.Config
-	auth  AuthService
-	repo  Repository
-	blobs BlobStore
+	cfg          *config.Config
+	auth         AuthService
+	repo         Repository
+	blobs        BlobStore
+	management   *management
+	capabilities *SecurityAdapter
 }
 
 type Option func(*Server)
@@ -58,6 +60,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if capabilitiesPath(path) {
+		s.capabilitiesRoute(w, r)
+		return
+	}
+	if managementPath(path) {
+		s.managementRoute(w, r)
+		return
+	}
 	switch path {
 	case "/healthz":
 		if method(w, r, http.MethodGet) {
