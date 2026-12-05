@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { api, clearCredentials, setCsrfToken } from "./api";
 import type { SessionStatus } from "./types";
+import { passwordError } from "./security";
 import {
   comma,
   date,
@@ -257,20 +258,22 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const password = String(form.get("password") ?? "");
+    const validation = passwordError(password);
+    if (validation) {
+      setError(new Error(validation));
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
       if (setup)
         await api.setup({
           username: text(form, "username"),
-          password: String(form.get("password") ?? ""),
+          password,
           setup_token: text(form, "setup_token"),
         });
-      else
-        await api.login({
-          username: text(form, "username"),
-          password: String(form.get("password") ?? ""),
-        });
+      else await api.login({ username: text(form, "username"), password });
       refresh();
       navigate("/app", { replace: true });
     } catch (error) {
@@ -348,17 +351,13 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
             </Field>
             <Field
               label="密码"
-              hint={
-                setup ? "至少 12 个字符，建议使用密码管理器生成。" : undefined
-              }
+              hint="12–72 个 UTF-8 字节（中文通常 3 字节、表情通常 4 字节）；最终由服务器验证。"
             >
               <input
                 name="password"
                 type="password"
                 autoComplete={setup ? "new-password" : "current-password"}
                 required
-                minLength={setup ? 12 : undefined}
-                maxLength={256}
               />
             </Field>
             {Boolean(error) && <ErrorBox error={error} />}
