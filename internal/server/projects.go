@@ -1,0 +1,615 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"ni-sourcebucket/internal/config"
+	"ni-sourcebucket/internal/domain"
+	"ni-sourcebucket/internal/minecraft"
+)
+
+var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
+var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,99}$`)
+
+type projectInput struct {
+	Slug        string   `json:"slug"`
+	Name        string   `json:"name"`
+	Summary     string   `json:"summary"`
+	Description string   `json:"description"`
+	Type        string   `json:"type"`
+	Icon        string   `json:"icon"`
+	Tags        []string `json:"tags"`
+}
+
+func (s *Server) projectsRoute(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/projects"), "/")
+	if len(parts) >= 4 && parts[2] == "versions" {
+		s.nestedVersionRoute(w, r, parts)
+		return
+	}
+	projectID := ""
+	if len(parts) > 1 {
+		projectID = parts[1]
+	}
+	action := "projects:read"
+	if len(parts) == 3 && parts[2] == "versions" {
+		action = "versions:read"
+	}
+	if r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut {
+		action = "projects:write"
+		if len(parts) == 3 && parts[2] == "versions" {
+			action = "versions:write"
+		}
+	}
+	if r.Method == http.MethodDelete {
+		action = "projects:delete"
+	}
+	if _, _, ok := s.authorize(w, r, action, projectID); !ok {
+		return
+	}
+	if s.repo == nil {
+		fail(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			projects, err := s.repo.ListProjects(r.Context())
+			if err != nil {
+				respondError(w, err)
+				return
+			}
+			if projects == nil {
+				projects = []domain.Project{}
+			}
+			success(w, http.StatusOK, projects)
+		case http.MethodPost:
+			s.createProject(w, r)
+		default:
+			allowedMethods(w, "GET, POST")
+		}
+		return
+	}
+	if !identifier.MatchString(projectID) {
+		fail(w, http.StatusBadRequest, "invalid project ID")
+		return
+	}
+	if len(parts) == 3 && parts[2] == "versions" {
+		switch r.Method {
+		case http.MethodGet:
+			versions, err := s.repo.ListVersions(r.Context(), projectID)
+			if err != nil {
+				respondError(w, err)
+				return
+			}
+			if versions == nil {
+				versions = []domain.Version{}
+			}
+			success(w, http.StatusOK, versions)
+		case http.MethodPost:
+			s.uploadVersion(w, r, projectID)
+		default:
+			allowedMethods(w, "GET, POST")
+		}
+		return
+	}
+	if len(parts) != 2 {
+		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		project, err := s.repo.GetProject(r.Context(), projectID)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		success(w, http.StatusOK, project)
+	case http.MethodPut, http.MethodPatch:
+		s.updateProject(w, r, projectID)
+	case http.MethodDelete:
+		versions, err := s.repo.DeleteProject(r.Context(), projectID)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		for _, version := range versions {
+			s.cleanupObject(version.Storage)
+		}
+		success(w, http.StatusOK, map[string]bool{"deleted": true})
+	default:
+		allowedMethods(w, "GET, PUT, PATCH, DELETE")
+	}
+}
+
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
+	var input projectInput
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	id, err := newID()
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	if input.Slug == "" {
+		input.Slug = "project-" + id[:8]
+	}
+	if input.Type == "" {
+		input.Type = "mod"
+	}
+	project := domain.Project{ID: id, Slug: input.Slug, Name: input.Name, Summary: input.Summary, Description: input.Description, Type: input.Type, Icon: input.Icon, Tags: input.Tags}
+	if !validProject(project) {
+		fail(w, http.StatusBadRequest, "invalid project fields")
+		return
+	}
+	project, err = s.repo.CreateProject(r.Context(), project)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	success(w, http.StatusCreated, project)
+}
+
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string) {
+	project, err := s.repo.GetProject(r.Context(), id)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	var patch struct {
+		Slug        *string   `json:"slug"`
+		Name        *string   `json:"name"`
+		Summary     *string   `json:"summary"`
+		Description *string   `json:"description"`
+		Type        *string   `json:"type"`
+		Icon        *string   `json:"icon"`
+		Tags        *[]string `json:"tags"`
+	}
+	if !decodeJSON(w, r, &patch) {
+		return
+	}
+	if patch.Slug != nil {
+		project.Slug = *patch.Slug
+	}
+	if patch.Name != nil {
+		project.Name = *patch.Name
+	}
+	if patch.Summary != nil {
+		project.Summary = *patch.Summary
+	}
+	if patch.Description != nil {
+		project.Description = *patch.Description
+	}
+	if patch.Type != nil {
+		project.Type = *patch.Type
+	}
+	if patch.Icon != nil {
+		project.Icon = *patch.Icon
+	}
+	if patch.Tags != nil {
+		project.Tags = *patch.Tags
+	}
+	if !validProject(project) {
+		fail(w, http.StatusBadRequest, "invalid project fields")
+		return
+	}
+	project, err = s.repo.UpdateProject(r.Context(), project)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	success(w, http.StatusOK, project)
+}
+
+func validProject(p domain.Project) bool {
+	if !slugPattern.MatchString(p.Slug) || strings.TrimSpace(p.Name) == "" || !validText(p.Name, 200) || !validText(p.Summary, 2000) || !validText(p.Description, 64<<10) || !validIcon(p.Icon) || !validList(p.Tags, 32, 80) {
+		return false
+	}
+	switch p.Type {
+	case "mod", "modpack", "resourcepack", "shader":
+		return true
+	}
+	return false
+}
+
+func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID string) {
+	if s.blobs == nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	limit := int64(512 << 20)
+	dir := ""
+	if s.cfg != nil {
+		if s.cfg.MaxUploadBytes > 0 {
+			limit = s.cfg.MaxUploadBytes
+		}
+		dir = s.cfg.DataDir
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit+(128<<10))
+	reader, err := r.MultipartReader()
+	if err != nil {
+		fail(w, http.StatusUnsupportedMediaType, "multipart/form-data required")
+		return
+	}
+	tmpDir, err := os.MkdirTemp(dir, ".nsb-upload-")
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+	fields := make(map[string]string)
+	filename, source := "", filepath.Join(tmpDir, "archive")
+	for count := 0; ; count++ {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			uploadBodyError(w, err)
+			return
+		}
+		if count >= 16 {
+			part.Close()
+			fail(w, http.StatusBadRequest, "too many multipart parts")
+			return
+		}
+		_, disposition, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if err != nil {
+			part.Close()
+			fail(w, http.StatusBadRequest, "invalid multipart disposition")
+			return
+		}
+		name := part.FormName()
+		if name == "file" {
+			if filename != "" || !validFilename(disposition["filename"]) {
+				part.Close()
+				fail(w, http.StatusBadRequest, "exactly one safe archive file required")
+				return
+			}
+			filename = disposition["filename"]
+			file, err := os.OpenFile(source, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				part.Close()
+				respondError(w, err)
+				return
+			}
+			n, copyErr := io.Copy(file, io.LimitReader(part, limit+1))
+			closeErr := file.Close()
+			part.Close()
+			if n > limit {
+				fail(w, http.StatusRequestEntityTooLarge, "upload too large")
+				return
+			}
+			if copyErr != nil {
+				uploadBodyError(w, copyErr)
+				return
+			}
+			if closeErr != nil {
+				respondError(w, closeErr)
+				return
+			}
+			continue
+		}
+		switch name {
+		case "name", "version_number", "channel", "changelog", "backend", "loaders", "mc_versions":
+		default:
+			part.Close()
+			fail(w, http.StatusBadRequest, "unknown upload field")
+			return
+		}
+		if _, exists := fields[name]; exists {
+			part.Close()
+			fail(w, http.StatusBadRequest, "duplicate upload field")
+			return
+		}
+		value, err := io.ReadAll(io.LimitReader(part, (64<<10)+1))
+		part.Close()
+		if err != nil {
+			uploadBodyError(w, err)
+			return
+		}
+		if len(value) > 64<<10 {
+			fail(w, http.StatusRequestEntityTooLarge, "upload field too large")
+			return
+		}
+		fields[name] = string(value)
+	}
+	if filename == "" {
+		fail(w, http.StatusBadRequest, "file required")
+		return
+	}
+	metadata, err := minecraft.Parse(source, filename)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid Minecraft archive")
+		return
+	}
+	versionNumber := fields["version_number"]
+	if versionNumber == "" {
+		versionNumber = metadata.Version
+	}
+	if versionNumber == "" {
+		fail(w, http.StatusBadRequest, "version_number required")
+		return
+	}
+	name := fields["name"]
+	if name == "" {
+		name = metadata.Name
+	}
+	channel := fields["channel"]
+	if channel == "" {
+		channel = "release"
+	}
+	if (channel != "release" && channel != "beta" && channel != "alpha") || !validText(versionNumber, 200) || !validText(name, 200) || !validText(fields["changelog"], 64<<10) {
+		fail(w, http.StatusBadRequest, "invalid version fields")
+		return
+	}
+	loaders, mcVersions := metadata.Loaders, metadata.MCVersions
+	if value := fields["loaders"]; value != "" {
+		if json.Unmarshal([]byte(value), &loaders) != nil || !validList(loaders, 16, 100) {
+			fail(w, http.StatusBadRequest, "invalid loaders")
+			return
+		}
+	}
+	if value := fields["mc_versions"]; value != "" {
+		if json.Unmarshal([]byte(value), &mcVersions) != nil || !validList(mcVersions, 128, 200) {
+			fail(w, http.StatusBadRequest, "invalid mc_versions")
+			return
+		}
+	}
+	backend := fields["backend"]
+	if backend == "" && s.cfg != nil {
+		backend = s.cfg.Runtime().DefaultStorage
+	}
+	if backend == "" {
+		backend = "local"
+	}
+	if !config.ValidBackend(backend) {
+		fail(w, http.StatusBadRequest, "unsupported backend")
+		return
+	}
+	id, err := newID()
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	object, err := s.blobs.Put(r.Context(), backend, id, filename, source, projectID, versionNumber)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "storage upload failed")
+		return
+	}
+	version := domain.Version{ID: id, ProjectID: projectID, Name: name, VersionNumber: versionNumber, Channel: channel, Changelog: fields["changelog"], Filename: filename, Size: metadata.Size, SHA1: metadata.SHA1, SHA512: metadata.SHA512, Loaders: loaders, MCVersions: mcVersions, Metadata: metadata, Storage: object, Backend: object.Backend}
+	published, err := s.repo.PublishVersion(r.Context(), version)
+	if err != nil {
+		s.cleanupObject(object)
+		respondError(w, err)
+		return
+	}
+	success(w, http.StatusCreated, published)
+}
+
+func (s *Server) versionsRoute(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/versions/"), "/")
+	id := parts[0]
+	if !identifier.MatchString(id) {
+		fail(w, http.StatusBadRequest, "invalid version ID")
+		return
+	}
+	if _, _, ok := s.authorize(w, r, "", ""); !ok {
+		return
+	}
+	if s.repo == nil {
+		fail(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	version, err := s.repo.GetVersion(r.Context(), id)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	action := "versions:read"
+	if len(parts) == 2 && parts[1] == "download" {
+		action = "download"
+	}
+	if r.Method == http.MethodDelete {
+		action = "versions:delete"
+	}
+	if _, _, ok := s.authorize(w, r, action, version.ProjectID); !ok {
+		return
+	}
+	if len(parts) == 2 && parts[1] == "download" {
+		if method(w, r, http.MethodGet) {
+			s.download(w, r, version)
+		}
+		return
+	}
+	if len(parts) != 1 {
+		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		success(w, http.StatusOK, version)
+	case http.MethodDelete:
+		removed, err := s.repo.DeleteVersion(r.Context(), id)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		s.cleanupObject(removed.Storage)
+		success(w, http.StatusOK, map[string]bool{"deleted": true})
+	default:
+		allowedMethods(w, "GET, DELETE")
+	}
+}
+
+func (s *Server) download(w http.ResponseWriter, r *http.Request, version domain.Version) {
+	if s.blobs == nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	reader, size, err := s.blobs.Open(r.Context(), version.Storage)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "storage download failed")
+		return
+	}
+	defer reader.Close()
+	if size < 0 || size != version.Size {
+		fail(w, http.StatusBadGateway, "storage size mismatch")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": version.Filename}))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusOK)
+	written, err := io.CopyN(w, reader, size)
+	if err == nil && written == size {
+		_ = s.repo.RecordDownload(r.Context(), version.ID)
+	}
+}
+
+func (s *Server) cleanupObject(object domain.StoredObject) {
+	if s.blobs == nil {
+		return
+	}
+	// Compensation must survive cancellation of the upload request.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = s.blobs.Delete(ctx, object)
+}
+
+func uploadBodyError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(w, http.StatusRequestEntityTooLarge, "upload too large")
+		return
+	}
+	fail(w, http.StatusBadRequest, "invalid multipart body")
+}
+func allowedMethods(w http.ResponseWriter, methods string) {
+	w.Header().Set("Allow", methods)
+	fail(w, http.StatusMethodNotAllowed, "method not allowed")
+}
+func newID() (string, error) {
+	var bytes [16]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		return "", err
+	}
+	bytes[6], bytes[8] = (bytes[6]&15)|64, (bytes[8]&63)|128
+	h := hex.EncodeToString(bytes[:])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
+}
+func validText(value string, max int) bool {
+	return len(value) <= max && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+}
+func validList(values []string, max, length int) bool {
+	if len(values) > max {
+		return false
+	}
+	for _, value := range values {
+		if !validText(value, length) {
+			return false
+		}
+	}
+	return true
+}
+func validIcon(value string) bool {
+	return value == "" || (len(value) < 700<<10 && (strings.HasPrefix(value, "data:image/png;base64,") || strings.HasPrefix(value, "data:image/jpeg;base64,")))
+}
+func validFilename(value string) bool {
+	if value == "" || len(value) > 240 || !utf8.ValidString(value) || strings.ContainsAny(value, "/\\:<>\"|?*") || strings.HasSuffix(value, ".") || strings.HasSuffix(value, " ") {
+		return false
+	}
+	for _, c := range value {
+		if c < 32 || c == 127 {
+			return false
+		}
+	}
+	switch strings.ToLower(filepath.Ext(value)) {
+	case ".jar", ".zip", ".mrpack":
+		return true
+	}
+	return false
+}
+
+// nestedVersionRoute supports the management UI while enforcing both URL IDs.
+func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, parts []string) {
+	if _, _, ok := s.authorize(w, r, "", ""); !ok {
+		return
+	}
+	if len(parts) < 4 || len(parts) > 5 || !identifier.MatchString(parts[1]) || !identifier.MatchString(parts[3]) {
+		fail(w, 400, "invalid project or version ID")
+		return
+	}
+	if s.repo == nil {
+		fail(w, 503, "database unavailable")
+		return
+	}
+	version, err := s.repo.GetVersion(r.Context(), parts[3])
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	if version.ProjectID != parts[1] {
+		fail(w, 404, "not found")
+		return
+	}
+	action := "versions:read"
+	if r.Method == http.MethodDelete {
+		action = "versions:delete"
+	}
+	if len(parts) == 5 && parts[4] == "download" {
+		action = "download"
+	}
+	if len(parts) == 5 && parts[4] == "publish" {
+		action = "versions:write"
+	}
+	if _, _, ok := s.authorize(w, r, action, version.ProjectID); !ok {
+		return
+	}
+	if len(parts) == 5 {
+		switch parts[4] {
+		case "download":
+			if method(w, r, http.MethodGet) {
+				s.download(w, r, version)
+			}
+		case "publish":
+			// Upload commits and publishes atomically from the client's perspective.
+			// This confirmation endpoint is idempotent and never recreates a blob.
+			if method(w, r, http.MethodPost) {
+				success(w, http.StatusOK, version)
+			}
+		default:
+			fail(w, 404, "not found")
+		}
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		success(w, http.StatusOK, version)
+	case http.MethodDelete:
+		removed, err := s.repo.DeleteVersion(r.Context(), version.ID)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		s.cleanupObject(removed.Storage)
+		success(w, http.StatusOK, map[string]bool{"deleted": true})
+	default:
+		allowedMethods(w, "GET, DELETE")
+	}
+}
