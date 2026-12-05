@@ -31,25 +31,25 @@ SQLite 使用 `modernc.org/sqlite` 的纯 Go 驱动；**构建不需要 C 编译
 
 ## 首次启动
 
-从一个私有、可写的工作目录启动；默认 `.env`、`./data` 及相对 PEM 路径均以**进程当前工作目录**为基准，而非 exe 所在目录。
+从一个私有、可写的工作目录启动；默认 `.env`、`./data` 及相对 PEM 路径均以**进程当前工作目录**为基准，而非 exe 所在目录。唯一启动参数是 `-config <文件路径>`；省略时依次使用进程环境 `NSB_CONFIG` 或当前目录 `.env`。运行 `ni-sourcebucket.exe -help` 可核对参数；端口等服务设置通过配置键提供，不是命令行开关。
 
 ```powershell
 Copy-Item .env.example .env
 # 编辑 .env 后，在仓库目录启动默认本机 Windows amd64 产物
-.\bin\ni-sourcebucket-windows-amd64.exe
+.\bin\ni-sourcebucket-windows-amd64.exe -config .env
 ```
 
 ```sh
 cp .env.example .env
 chmod 600 .env
-./bin/ni-sourcebucket-linux-amd64
+./bin/ni-sourcebucket-linux-amd64 -config .env
 ```
 
 默认监听 `127.0.0.1:8480`；打开 `http://127.0.0.1:8480`。首次运行使用控制台显示的随机初始化 Token 完成管理员创建，或自己提前设置不少于 20 字符的 `NSB_SETUP_TOKEN`。Token 必须随初始化请求体提交，不能放进 URL。未初始化时先保持 loopback，不要裸露初始化端点；初始化完成后不能靠重复 bootstrap 更换管理员。控制台日志可能含首次初始化凭证，不应公开。
 
 ### 无界面初始化
 
-在自己的 `.env` 或秘密管理器中同时设置 `NSB_INIT_ADMIN_USER` 与 `NSB_INIT_ADMIN_PASS`，使用唯一、强密码；二者必须同时出现，仅在尚未初始化时生效。启动成功后删除这两个明文设置，再次启动并验证原管理员可登录。不要把凭证直接写进 shell 历史、Git 或 CI 日志，也不要将它们当作密码重置开关。
+在自己的 `.env` 或秘密管理器中同时设置 `NSB_INIT_ADMIN_USER` 与 `NSB_INIT_ADMIN_PASS`，使用唯一、强密码（**12–72 个 UTF-8 字节**）；二者必须同时出现，仅在尚未初始化时生效。启动成功后删除这两个明文设置，再次启动并验证原管理员可登录。不要把凭证直接写进 shell 历史、Git 或 CI 日志，也不要将它们当作密码重置开关。
 
 `.env.example` 是全部实际启动键的说明；进程环境变量优先于 `.env`，包括显式空值。它不是 shell 脚本，不要直接 `source`。UI 中运行时配置覆盖公共 URL、可信代理、Access 和默认存储；监听端口、目录、上传上限与启动秘密需要重启。`NSB_MAX_UPLOAD_MB` 接受 1–2048 的整数，实际单位 MiB（默认 512）；仓储后端的小文件上限仍会另外生效。
 
@@ -61,12 +61,12 @@ chmod 600 .env
 
 ## 存储与 GitHub 凭据
 
-| 后端 | 凭据/限制 |
-| --- | --- |
-| `local` | 默认；文件保存于 `NSB_STORAGE_DIR`，授权下载经应用完成，不公开挂载 blobs 目录。 |
-| `github_release` | 管理员控制的 **private** 仓库；目标分支必须有提交。受应用上传上限及 GitHub 服务限制约束。 |
-| `github_contents` | 同样要求可写 private 仓库；单对象最多 **10 MiB**，不是大文件仓库。 |
-| `github_gist` | 仅用于很小的文件：加密前最多 **512 KiB**；PAT 必须有 Gist 权限。Secret Gist 是 unlisted，**不是 private**，应用先 AES-256-GCM 加密再上传。 |
+| 后端              | 凭据/限制                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `local`           | 默认；文件保存于 `NSB_STORAGE_DIR`，授权下载经应用完成，不公开挂载 blobs 目录。                                                            |
+| `github_release`  | 管理员控制的 **private** 仓库；目标分支必须有提交。受应用上传上限及 GitHub 服务限制约束。                                                  |
+| `github_contents` | 同样要求可写 private 仓库；单对象最多 **10 MiB**，不是大文件仓库。                                                                         |
+| `github_gist`     | 仅用于很小的文件：加密前最多 **512 KiB**；PAT 必须有 Gist 权限。Secret Gist 是 unlisted，**不是 private**，应用先 AES-256-GCM 加密再上传。 |
 
 `NSB_GITHUB_AUTH_MODE` 是 `none`、`pat` 或 `app`：
 
@@ -145,11 +145,28 @@ curl --fail-with-body -H "Authorization: Bearer $NSB_API_TOKEN" \
 
 ```powershell
 $env:CGO_ENABLED='0'
+go mod verify
 go test -mod=readonly -count=1 ./...
+go vet ./...
+# 可选竞态检查：需要本机 C 编译器；不影响 CGO=0 的正式单文件构建
+$env:CGO_ENABLED='1'
+go test -mod=readonly -race -count=1 ./...
 ```
 
 ```sh
 CGO_ENABLED=0 go test -mod=readonly -count=1 ./...
+CGO_ENABLED=1 go test -mod=readonly -race -count=1 ./...
 ```
+
+### 真实二进制 smoke / 浏览器验证
+
+先运行构建脚本。`scripts/smoke/e2e.py` 使用 Python Playwright 和已安装的 Edge（默认 `msedge` channel，也可用 `--browser-channel chrome`），**启动实际 Go exe**，不使用前端开发服务或契约桩。它在 `--runtime-root` 下创建随机私有运行目录、loopback 端口与凭证，使用真实 SQLite 和本地存储，验证初始化/登录/CSRF、写权限 PATCH、Fabric JAR 发布与哈希、下载与 Token/链接权限、脱敏配置重启恢复，以及桌面/移动端浏览器交互。结束或断言失败时精确停止该测试 exe，并删除临时配置、密钥与数据；不要把运行目录设成生产 data。
+
+```powershell
+# Python 环境需预先安装 playwright；使用本机 Edge，无需下载 Chromium
+python scripts/smoke/e2e.py --exe bin/ni-sourcebucket-windows-amd64.exe --runtime-root .snow/smoke-runtime
+```
+
+可选 `--artifacts .snow/smoke-artifacts` 仅保存不含凭证的截图；测试产物不得入 Git。没有实际 GitHub/Cloudflare 云端凭据时，smoke 不伪称完成真实供应商上传或隧道/Access E2E；Go 存储/边界测试使用受控 HTTP 服务覆盖这些路径，但不等同于线上联通验证。
 
 发布前必须在**最终合并工作区**重新执行构建脚本，确保二进制嵌入的是最终真实前端产物，再进行初始化、登录、上传/下载、Token/签名链接撤销以及浏览器验证。源码测试编译成功不代表产物内已有可用 UI；仅有 `.keep` 的二进制明确返回 503。
