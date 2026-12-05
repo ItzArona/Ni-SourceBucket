@@ -61,7 +61,15 @@ func probeOrigin(ctx context.Context, port int) (ProbeResult, error) {
 	if err != nil {
 		result.Error = "origin connection failed or timed out"
 	} else if !result.OK {
-		result.Error = "origin returned an unexpected HTTP status"
+		switch result.StatusCode {
+		case http.StatusForbidden, http.StatusUnauthorized:
+			// A protected health route can reject this intentionally unauthenticated
+			// local probe. An HTTP response confirms origin reachability, not a
+			// cloudflared process failure or its tunnel's external connectivity.
+			result.Error = "origin reachable but health probe denied by boundary/auth policy; this is not a cloudflared startup failure"
+		default:
+			result.Error = "origin returned an unexpected HTTP status"
+		}
 	}
 	if ctx.Err() != nil {
 		return result, ctx.Err()
