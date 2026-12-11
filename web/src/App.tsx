@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { api, clearCredentials, setCsrfToken } from "./api";
 import { PixelLogo } from "./Logo";
+import { ThemeSwitch } from "./theme";
 import type { SessionStatus } from "./types";
 import { passwordError } from "./security";
 import {
@@ -135,6 +136,7 @@ function Landing() {
             <span />
             PRIVATE WORKSHOP
           </span>
+          <ThemeSwitch compact />
           <Link className="text-link" to={target}>
             {status.authenticated
               ? "打开工作台"
@@ -315,9 +317,12 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
         <span className="mono">NI—SOURCEBUCKET / PRIVATE ARCHIVE</span>
       </aside>
       <main className="auth-main">
-        <Link to="/" className="back-link">
-          ← 返回首页
-        </Link>
+        <div className="auth-topbar">
+          <Link to="/" className="back-link">
+            ← 返回首页
+          </Link>
+          <ThemeSwitch compact />
+        </div>
         <div className="auth-form">
           <span className="eyebrow">
             {setup ? "01 / INITIALIZE" : "ENTER THE ARCHIVE"}
@@ -505,10 +510,13 @@ function Shell() {
                 : "工作台"}
             </strong>
           </div>
-          <span className="topbar-private">
-            <ShieldCheck size={14} />
-            私有档案室
-          </span>
+          <div className="topbar-right">
+            <ThemeSwitch />
+            <span className="topbar-private">
+              <ShieldCheck size={14} />
+              私有档案室
+            </span>
+          </div>
         </header>
         <main id="main-content" className="main-content">
           {Boolean(error) && <ErrorBox error={error} />}
