@@ -291,9 +291,7 @@ export function Secret({
       </div>
       <small role="status">
         {error ||
-          (copied
-            ? "已复制到剪贴板。"
-            : "此内容不会保存到浏览器；关闭后将无法再次查看。")}
+          (copied ? "已复制到剪贴板。" : "请立即保存，关闭后将无法再次查看。")}
       </small>
     </div>
   );

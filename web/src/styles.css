@@ -1098,14 +1098,6 @@ input[type="radio"] {
   width: 100%;
   margin-top: 8px;
 }
-.security-note {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  margin-top: 25px !important;
-  font-size: 10px !important;
-}
 /* Quiet, geometric monochrome workspace; crisp 1px borders define structure. */
 .app-shell {
   min-height: 100dvh;

@@ -16,9 +16,7 @@ export type TokenAction = (typeof tokenActions)[number][0];
 
 export function passwordError(password: string): string | null {
   const length = new TextEncoder().encode(password).byteLength;
-  return length < 12 || length > 72
-    ? "密码需要 12–72 个 UTF-8 字节。中文通常占 3 字节，表情通常占 4 字节；建议使用密码管理器生成。"
-    : null;
+  return length < 12 || length > 72 ? "密码长度需在 12 到 72 字节之间。" : null;
 }
 
 export function selectedActions(form: FormData): TokenAction[] {

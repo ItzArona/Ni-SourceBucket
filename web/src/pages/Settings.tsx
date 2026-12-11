@@ -30,7 +30,7 @@ export function SettingsPage() {
       <Heading
         eyebrow="WORKSHOP / SETTINGS"
         title="把工坊，调整到刚刚好。"
-        description="配置存储与访问边界。密钥只写入，不在页面回显。"
+        description="管理基础地址、存储后端与网络访问配置。"
       />
       <nav className="settings-tabs" aria-label="设置分类">
         <NavLink to="/app/settings" end>
@@ -96,14 +96,12 @@ function RuntimeForm({ cloud = false }: { cloud?: boolean }) {
       setBusy(false);
     }
   }
-  if (state.loading) return <Loading label="正在读取真实运行时配置…" />;
+  if (state.loading) return <Loading label="正在读取配置…" />;
   if (state.error || !state.data)
     return (
       <>
         <ErrorBox error={state.error} retry={state.reload} />
-        <Notice tone="warning">
-          设置读取失败。为避免覆盖真实配置，编辑表单暂不显示。
-        </Notice>
+        <Notice tone="warning">配置加载失败，请重试后再进行编辑。</Notice>
       </>
     );
   const config = state.data;
@@ -195,7 +193,7 @@ function RuntimeForm({ cloud = false }: { cloud?: boolean }) {
             </>
           )}
           {Boolean(error) && <ErrorBox error={error} />}
-          {saved && <Notice tone="success">设置已由服务器保存。</Notice>}
+          {saved && <Notice tone="success">设置已保存。</Notice>}
           <div className="form-actions">
             <Submit busy={busy} />
           </div>
@@ -257,9 +255,7 @@ function GithubForm() {
     return (
       <>
         <ErrorBox error={state.error} retry={state.reload} />
-        <Notice tone="warning">
-          无法读取配置，不会用空白值覆盖现有密钥。请重试或检查管理员权限。
-        </Notice>
+        <Notice tone="warning">无法读取 GitHub 配置，请稍后重试。</Notice>
       </>
     );
   const config = state.data;
@@ -272,7 +268,7 @@ function GithubForm() {
           提供更独立、可控的授权边界。
           <br />
           <br />
-          已保存凭证不回显。留空表示保留当前密钥，不表示删除。
+          已保存的凭证不会在页面显示，留空将保持现有配置不变。
         </p>
       </div>
       <form className="settings-form form-stack" onSubmit={submit}>
@@ -318,8 +314,8 @@ function GithubForm() {
                 label="Personal Access Token"
                 hint={
                   config.token_configured
-                    ? "服务端已保存凭证。仅在需要替换时输入新 Token。"
-                    : "尚未保存凭证。请提供具备目标仓库所需权限的 Token。"
+                    ? "已保存 Token，如需更换请输入新值。"
+                    : "请输入具备目标仓库读写权限的 Token。"
                 }
               >
                 <input
@@ -354,8 +350,8 @@ function GithubForm() {
                   label="App 私钥（PEM）"
                   hint={
                     config.private_key_configured
-                      ? "已保存私钥。留空保留现有值；替换时粘贴完整 PEM。"
-                      : "粘贴完整私钥，提交后会清空页面中的输入。"
+                      ? "已保存私钥，留空保持不变，如需更换请粘贴新的 PEM 内容。"
+                      : "粘贴完整的 PEM 私钥内容。"
                   }
                 >
                   <textarea
@@ -372,11 +368,11 @@ function GithubForm() {
           </>
         )}
         <Notice>
-          <ShieldCheck size={14} /> 认证凭证仅通过同源 API
-          发送，不保存到浏览器。启用 GitHub 存储前，请确认仓库与权限正确。
+          <ShieldCheck size={14} /> 启用 GitHub
+          存储前，请确认目标私有仓库与授权权限已配置正确。
         </Notice>
         {Boolean(error) && <ErrorBox error={error} />}
-        {saved && <Notice tone="success">GitHub 设置已由服务器保存。</Notice>}
+        {saved && <Notice tone="success">GitHub 设置已保存。</Notice>}
         <div className="form-actions">
           <Submit busy={busy} />
         </div>
@@ -402,20 +398,16 @@ function DiagnosticsPanel() {
           重新检查
         </button>
       </div>
-      <p style={{ marginTop: 16 }}>
-        仅展示服务端能够实际验证的检查结果，不代表浏览器直接探测到 Tunnel 进程。
-      </p>
+      <p style={{ marginTop: 16 }}>展示当前访问边界与源站连通性检查结果。</p>
       {state.loading ? (
         <Loading label="正在读取诊断…" />
       ) : state.error ? (
         <>
           <ErrorBox error={state.error} retry={state.reload} />
-          <Notice tone="warning">
-            诊断接口未返回有效结果，不能据此判断 Tunnel 是否健康。
-          </Notice>
+          <Notice tone="warning">诊断检查失败，请稍后重试。</Notice>
         </>
       ) : !state.data?.checks?.length ? (
-        <Notice>服务器尚未提供具体诊断项。</Notice>
+        <Notice>暂无诊断项。</Notice>
       ) : (
         state.data.checks.map((check, index) => (
           <div className={`diagnostic-row ${check.status}`} key={index}>

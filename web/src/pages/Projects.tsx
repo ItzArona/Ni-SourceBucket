@@ -366,7 +366,7 @@ export function ProjectDetail() {
                   </Link>
                 }
               >
-                上传文件后，服务端会自动解析元数据。
+                上传文件后会自动解析版本元数据。
               </Empty>
             ) : (
               [...versions]
@@ -562,12 +562,7 @@ function SharePanel({
         max_uses: Number(form.get("max_uses")),
       });
       if (link.url) setSecret(link.url);
-      else
-        setError(
-          new Error(
-            "链接已创建，但服务器没有返回签名 URL。请检查签名链接 API 配置。"
-          )
-        );
+      else setError(new Error("链接已创建，但未能获取分享地址，请稍后重试。"));
       state.reload();
     } catch (error) {
       setError(error);
@@ -583,8 +578,7 @@ function SharePanel({
       }}
     >
       <Notice>
-        签名链接是一份临时访问凭证。创建它需要 links:write 与 download
-        权限。拿到链接的人可在限制范围内下载，请仅分享给可信的人。
+        拿到链接的人可在有效期与次数限制内下载该版本，请仅分享给可信对象。
       </Notice>
       <form className="form-stack" onSubmit={submit}>
         <div className="form-grid">

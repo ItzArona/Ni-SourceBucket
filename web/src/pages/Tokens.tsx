@@ -168,8 +168,8 @@ export function Tokens() {
             一个用途，一枚 Token。需要自动下载时，不必赋予发布与删除权限。
             <br />
             <br />
-            完整密钥只在创建时显示一次；若遗失，请撤销后重新创建。远程调用使用
-            x-api-key 或 Bearer 请求头，不放在 URL 中。
+            完整密钥仅在创建时显示一次，若遗失请撤销后重新生成。请求时请通过
+            Authorization 或 x-api-key 请求头传递。
           </p>
           <pre>
             {
@@ -195,7 +195,7 @@ export function Tokens() {
               />
             </Field>
             <fieldset className="permissions">
-              <legend>允许的操作（默认不授予权限）</legend>
+              <legend>允许的操作</legend>
               {tokenActions.map(([value, label]) => (
                 <label className="check-row" key={value}>
                   <input type="checkbox" name="actions" value={value} />
@@ -207,37 +207,32 @@ export function Tokens() {
               ))}
             </fieldset>
             <Notice>
-              创建限时签名链接需要同时显式勾选「创建与撤销链接（links:write）」和「下载文件（download）」。
+              如需创建限时分享链接，请同时勾选「创建与撤销链接」与「下载文件」。
             </Notice>
-            <Field
-              label="项目授权范围"
-              hint="默认仅授权勾选的项目；不勾选表示无项目权限。"
-            >
+            <Field label="项目授权范围" hint="可限定指定项目，或授权全部项目。">
               <select
                 name="project_scope"
                 value={projectScope}
                 onChange={(event) => setProjectScope(event.target.value)}
               >
                 <option value="scoped">指定项目</option>
-                <option value="all">全部项目（明确授权）</option>
+                <option value="all">全部项目</option>
               </select>
             </Field>
             {projectScope === "all" ? (
               <Notice tone="warning">
-                你将明确授权此 Token
-                访问全部项目（包括后续新项目）；仅在确有需要时选择。
+                此 Token
+                将拥有全部项目（含后续新建项目）的访问权限，请按需开启。
               </Notice>
             ) : (
               <fieldset className="permissions">
-                <legend>指定项目（不选表示无项目权限）</legend>
+                <legend>指定项目</legend>
                 {projects.loading ? (
                   <Loading />
                 ) : projects.error ? (
                   <ErrorBox error={projects.error} retry={projects.reload} />
                 ) : !projects.data?.length ? (
-                  <p className="muted">
-                    暂无可授权项目；当前不会授予项目权限。
-                  </p>
+                  <p className="muted">暂无可选项目。</p>
                 ) : (
                   projects.data.map((project) => (
                     <label className="check-row" key={project.id}>
@@ -278,9 +273,7 @@ export function Tokens() {
               </Field>
             </div>
             <Notice tone="warning">
-              项目范围与操作权限同时生效。未选择项目时，Token
-              无项目权限，项目列表为空；全部项目必须明确授权。建议同时设置来源
-              IP 与到期时间。
+              建议按最小权限原则配置项目范围、来源 IP 与到期时间。
             </Notice>
             {Boolean(error) && <ErrorBox error={error} />}
             <div className="form-actions">
@@ -302,9 +295,7 @@ export function Tokens() {
           {created.secret ? (
             <Secret value={created.secret} />
           ) : (
-            <Notice tone="warning">
-              服务端未返回一次性密钥，请确认 API 创建凭证的响应配置。
-            </Notice>
+            <Notice tone="warning">未能获取完整密钥，请稍后重试。</Notice>
           )}
           <Notice>
             关闭此窗口后将无法再次查看完整凭证。请将它保存在密码管理器或安全的环境变量中。

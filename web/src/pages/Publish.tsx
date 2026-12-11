@@ -78,7 +78,7 @@ export function Publish() {
       <Heading
         eyebrow="ARCHIVE / NEW VERSION"
         title="为这次迭代，留一份记录。"
-        description="提交上传即解析、存储并发布。随后核对服务器元数据，确认不会再次发布。"
+        description="上传文件后自动解析元数据并发布版本。"
       />
       <div className="steps">
         <div className={`step ${!uploaded ? "active" : ""}`}>
@@ -101,10 +101,7 @@ export function Publish() {
               <Check size={26} />
             </div>
             <h2>已发布版本，核对完成。</h2>
-            <p>
-              版本 {uploaded?.version_number}{" "}
-              在上传时已发布；本次确认不会创建重复版本。
-            </p>
+            <p>版本 {uploaded?.version_number} 已发布并完成核对。</p>
             <Link className="button primary" to={projectUrl}>
               查看版本档案
               <ArrowRight size={16} />
@@ -122,7 +119,7 @@ export function Publish() {
                   JAR / ZIP / MRPACK
                   {status.max_upload_bytes
                     ? ` · 最大 ${bytes(status.max_upload_bytes)}`
-                    : " · 上限由服务器验证"}
+                    : ""}
                 </small>
                 <input
                   type="file"
@@ -142,9 +139,7 @@ export function Publish() {
                   <FileArchive size={23} />
                   <div>
                     <strong>{file.name}</strong>
-                    <small>
-                      {bytes(file.size)} · 将由服务器验证格式和元数据
-                    </small>
+                    <small>{bytes(file.size)}</small>
                   </div>
                   <button
                     className="icon-button"
@@ -182,7 +177,7 @@ export function Publish() {
                 <textarea name="changelog" maxLength={20000} />
               </Field>
               <Notice tone="warning">
-                选择文件不会立即上传。点击「上传并发布」后，服务器会解析、存储文件并立即发布版本，不会创建待确认草稿。请在提交前检查文件与分发权限。
+                点击「上传并发布」后将直接解析并发布该版本，请在提交前核对文件信息。
               </Notice>
               <div className="form-actions">
                 <Submit busy={busy}>
@@ -197,7 +192,7 @@ export function Publish() {
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <span className="eyebrow">PUBLISHED / PARSED BY SERVER</span>
+              <span className="eyebrow">PUBLISHED</span>
               <h2>核对已发布版本</h2>
             </div>
             <span className="tag green">
@@ -205,14 +200,12 @@ export function Publish() {
             </span>
           </div>
           <div className="panel-body">
-            <Notice>
-              版本已在上传时发布。离开此页面不会撤销发布；下方确认仅核对现有版本，不会再次上传或创建版本。
-            </Notice>
+            <Notice>版本已发布，核对下方解析信息无误后点击确认即可。</Notice>
             <div className="file-detail">
               <FileArchive size={25} />
               <div>
                 <strong>{uploaded.filename}</strong>
-                <small>{bytes(uploaded.size)} · SHA 校验信息由服务端生成</small>
+                <small>{bytes(uploaded.size)}</small>
               </div>
             </div>
             {uploaded.metadata.warnings?.map((warning, index) => (
@@ -238,11 +231,8 @@ export function Publish() {
               ))}
             </dl>
             <Field label="SHA-512">
-              <p className="hash">{uploaded.sha512 || "服务器未返回此哈希"}</p>
+              <p className="hash">{uploaded.sha512 || "暂无"}</p>
             </Field>
-            <Notice>
-              请核对兼容版本和解析警告。此处展示服务器真实返回值，不会用客户端猜测覆盖。
-            </Notice>
             <div className="form-actions">
               <Link className="button secondary" to={projectUrl}>
                 查看已发布版本

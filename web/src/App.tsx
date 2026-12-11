@@ -96,7 +96,7 @@ export function App() {
         <Brand />
         <div className="boot-error">
           <ErrorBox error={state.error} retry={state.reload} />
-          <p>前端不会使用演示数据。请确认 API 服务及同源代理正常。</p>
+          <p>无法连接到后端服务，请检查服务是否正常运行。</p>
         </div>
       </div>
     );
@@ -331,7 +331,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
           <p>
             {setup
               ? "创建唯一管理员。初始化令牌请从服务端启动日志或配置中获取。"
-              : "使用管理员账号继续。登录凭证只由安全 Cookie 管理。"}
+              : "使用管理员账号登录。"}
           </p>
           {setup && (
             <Notice>初始化只开放一次。请妥善保管管理员密码与部署密钥。</Notice>
@@ -355,10 +355,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
                 maxLength={64}
               />
             </Field>
-            <Field
-              label="密码"
-              hint="12–72 个 UTF-8 字节（中文通常 3 字节、表情通常 4 字节）；最终由服务器验证。"
-            >
+            <Field label="密码">
               <input
                 name="password"
                 type="password"
@@ -372,10 +369,6 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
               <ArrowRight size={17} />
             </Submit>
           </form>
-          <p className="security-note">
-            <ShieldCheck size={15} />
-            同源会话 · 无浏览器本地凭证存储
-          </p>
         </div>
       </main>
     </div>
@@ -588,13 +581,13 @@ function DashboardPage() {
                     (sum, p) => sum + p.version_count,
                     0
                   ),
-                  note: "来自项目版本统计",
+                  note: "已发布版本总数",
                   icon: Layers,
                 },
                 {
                   label: "累计下载",
                   value: state.data.reduce((sum, p) => sum + p.downloads, 0),
-                  note: "来自项目下载统计",
+                  note: "总下载次数",
                   icon: ArrowUpRight,
                 },
               ].map(({ label, value, note, icon: Icon }, index) => (
