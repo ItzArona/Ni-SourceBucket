@@ -190,6 +190,42 @@ p {
 }
 svg {
   flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button,
+.button,
+.icon-button,
+.text-link,
+.back-link,
+.skip-link,
+.brand,
+.eyebrow,
+.private-badge,
+.micro,
+.tag,
+.theme-switch,
+.filter-tabs,
+.settings-tabs,
+.radio-card,
+.sidebar,
+.topbar,
+.public-header,
+.public-footer,
+.app-footer,
+.archive-art,
+.banner-emblem,
+.empty-icon,
+.project-glyph,
+.steps,
+.upload-zone,
+.stat > div,
+.stat > strong small,
+.field > label,
+.modal-head,
+.quick-links > a {
+  user-select: none;
+  -webkit-user-select: none;
 }
 ::selection {
   background: var(--selection-bg);
