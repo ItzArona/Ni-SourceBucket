@@ -104,7 +104,7 @@ func (s *Store) configure() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 1 {
+	if version > 2 {
 		return errors.New("database schema is newer than this application")
 	}
 	for _, statement := range schemaStatements {
@@ -112,7 +112,17 @@ func (s *Store) configure() error {
 			return fmt.Errorf("apply sqlite schema: %w", err)
 		}
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
+	if version == 1 {
+		for _, stmt := range []string{
+			`ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+				return fmt.Errorf("migrate sqlite schema v2: %w", err)
+			}
+		}
+	}
+	if _, err := tx.Exec("PRAGMA user_version = 2"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -157,6 +167,8 @@ var schemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS users (
 		id TEXT PRIMARY KEY NOT NULL,
 		username TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(username) BETWEEN 1 AND 64),
+		display_name TEXT NOT NULL DEFAULT '',
+		avatar TEXT NOT NULL DEFAULT '',
 		password_hash TEXT NOT NULL,
 		role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
 		admin_slot INTEGER UNIQUE CHECK ((role = 'admin' AND admin_slot = 1) OR (role = 'user' AND admin_slot IS NULL)),

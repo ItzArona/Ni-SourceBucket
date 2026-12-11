@@ -46,7 +46,8 @@ func New(cfg *config.Config, auth AuthService, options ...Option) *Server {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("CDN-Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if len(r.URL.RequestURI()) > 4096 {
 		fail(w, http.StatusRequestURITooLong, "request URI too long")
@@ -106,8 +107,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "/api/v1/auth/me":
 		if method(w, r, http.MethodGet) {
-			success(w, http.StatusOK, map[string]any{"username": principal.Name, "csrf_token": principal.CSRF})
+			success(w, http.StatusOK, map[string]any{
+				"username":     principal.Name,
+				"display_name": principal.DisplayName,
+				"avatar":       principal.Avatar,
+				"csrf_token":   principal.CSRF,
+			})
 		}
+	case "/api/v1/auth/profile":
+		s.profileRoute(w, r, principal, credentials)
+	case "/api/v1/auth/avatar":
+		s.avatarRoute(w, r, principal, credentials)
 	case "/api/v1/auth/logout":
 		if !method(w, r, http.MethodPost) {
 			return
@@ -200,7 +210,115 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSession(w, r, session, int(time.Until(session.ExpiresAt).Seconds()))
-	success(w, http.StatusOK, map[string]any{"username": session.Username, "csrf_token": session.CSRF, "expires_at": session.ExpiresAt.Unix()})
+	success(w, http.StatusOK, map[string]any{
+		"username":     session.Username,
+		"display_name": session.DisplayName,
+		"avatar":       session.Avatar,
+		"csrf_token":   session.CSRF,
+		"expires_at":   session.ExpiresAt.Unix(),
+	})
+}
+
+type profileUpdater interface {
+	UpdateProfile(context.Context, Principal, *string, *string) (Principal, error)
+}
+
+func (s *Server) profileRoute(w http.ResponseWriter, r *http.Request, principal Principal, credentials Credentials) {
+	switch r.Method {
+	case http.MethodGet:
+		success(w, http.StatusOK, map[string]any{
+			"username":     principal.Name,
+			"display_name": principal.DisplayName,
+			"avatar":       principal.Avatar,
+		})
+	case http.MethodPut, http.MethodPatch:
+		if credentials.Session == "" {
+			fail(w, http.StatusForbidden, "browser session required")
+			return
+		}
+		updater, ok := s.auth.(profileUpdater)
+		if !ok {
+			fail(w, http.StatusServiceUnavailable, "profile updates unavailable")
+			return
+		}
+		var body struct {
+			DisplayName *string `json:"display_name"`
+			Avatar      *string `json:"avatar"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		updated, err := updater.UpdateProfile(r.Context(), principal, body.DisplayName, body.Avatar)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		success(w, http.StatusOK, map[string]any{
+			"username":     updated.Name,
+			"display_name": updated.DisplayName,
+			"avatar":       updated.Avatar,
+		})
+	default:
+		allowedMethods(w, "GET, PUT, PATCH")
+	}
+}
+
+func (s *Server) avatarRoute(w http.ResponseWriter, r *http.Request, principal Principal, credentials Credentials) {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		if principal.Avatar == "" {
+			fail(w, http.StatusNotFound, "avatar not set")
+			return
+		}
+		serveDataURLImage(w, r, principal.Avatar, "avatar")
+	case http.MethodPost:
+		if credentials.Session == "" {
+			fail(w, http.StatusForbidden, "browser session required")
+			return
+		}
+		updater, ok := s.auth.(profileUpdater)
+		if !ok {
+			fail(w, http.StatusServiceUnavailable, "profile updates unavailable")
+			return
+		}
+		dataURL, ok := readUploadedImageDataURL(w, r, "file", "avatar")
+		if !ok {
+			return
+		}
+		updated, err := updater.UpdateProfile(r.Context(), principal, nil, &dataURL)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		success(w, http.StatusOK, map[string]any{
+			"username":     updated.Name,
+			"display_name": updated.DisplayName,
+			"avatar":       updated.Avatar,
+		})
+	case http.MethodDelete:
+		if credentials.Session == "" {
+			fail(w, http.StatusForbidden, "browser session required")
+			return
+		}
+		updater, ok := s.auth.(profileUpdater)
+		if !ok {
+			fail(w, http.StatusServiceUnavailable, "profile updates unavailable")
+			return
+		}
+		empty := ""
+		updated, err := updater.UpdateProfile(r.Context(), principal, nil, &empty)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		success(w, http.StatusOK, map[string]any{
+			"username":     updated.Name,
+			"display_name": updated.DisplayName,
+			"avatar":       updated.Avatar,
+		})
+	default:
+		allowedMethods(w, "GET, HEAD, POST, DELETE")
+	}
 }
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action, projectID string) (Principal, Credentials, bool) {
@@ -268,7 +386,7 @@ func (s *Server) originAllowed(r *http.Request, required bool) bool {
 }
 
 func (s *Server) setSession(w http.ResponseWriter, r *http.Request, session Session, maxAge int) {
-	secure := r.TLS != nil
+	secure := r.TLS != nil || cloudflare.IsHTTPS(r)
 	if s.cfg != nil {
 		secure = secure || strings.HasPrefix(strings.ToLower(s.cfg.Runtime().PublicURL), "https://")
 	}

@@ -66,53 +66,64 @@ func TestClientIPTrustBoundary(t *testing.T) {
 }
 
 func TestDuplicateCFHeaderFailsClosed(t *testing.T) {
-	b := testBoundary(t, config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}, CFRequireTunnel: true})
+	b := testBoundary(t, config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}})
 	r := requestWithHeaders("127.0.0.1:1234", "198.51.100.2", "198.51.100.3")
 	r.Header.Add("CF-Connecting-IP", "192.0.2.1")
-	if _, err := b.Check(r); !errors.Is(err, ErrTunnelRequired) {
-		t.Fatalf("duplicate CF accepted: %v", err)
+	id, err := b.Check(r)
+	if err != nil || id.ViaCloudflare || id.ClientIP != "127.0.0.1" {
+		t.Fatalf("duplicate CF accepted: %+v %v", id, err)
 	}
 	if got := b.ClientIP(r); got != "127.0.0.1" {
 		t.Fatalf("duplicate CF changed IP to %s", got)
 	}
 }
 
-func TestTunnelEnforcementAndMiddleware(t *testing.T) {
-	b := testBoundary(t, config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}, CFRequireTunnel: true})
+func TestForwardedProtoAndMiddleware(t *testing.T) {
+	b := testBoundary(t, config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}})
 	calls := 0
+	var gotProto string
+	var gotHTTPS bool
 	handler := b.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		id, ok := IdentityFromContext(r.Context())
-		if !ok || id.ClientIP != "198.51.100.2" || ClientIP(r) != "198.51.100.2" {
-			t.Errorf("missing middleware identity: %+v %v", id, ok)
-		}
+		gotProto = Proto(r)
+		gotHTTPS = IsHTTPS(r)
 		if r.Header.Get("x-api-key") != "test-key" {
 			t.Error("middleware changed application credentials")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	for _, tc := range []struct {
-		peer, cf, xff string
-		status        int
+		name, peer, cf, xfp, visitor string
+		status                       int
+		wantProto                    string
 	}{
-		{"198.51.100.3:1234", "198.51.100.2", "", http.StatusForbidden},
-		{"127.0.0.1:1234", "", "198.51.100.2", http.StatusForbidden},
-		{"127.0.0.1:1234", "198.51.100.2", "", http.StatusNoContent},
-		{"malformed:peer", "198.51.100.2", "", http.StatusForbidden},
+		{"trusted xfp https", "127.0.0.1:1234", "198.51.100.2", "https", "", http.StatusNoContent, "https"},
+		{"trusted cf-visitor https", "127.0.0.1:1234", "198.51.100.2", "", `{"scheme":"https"}`, http.StatusNoContent, "https"},
+		{"untrusted xfp spoof ignored", "198.51.100.3:1234", "198.51.100.2", "https", "", http.StatusNoContent, "http"},
+		{"malformed peer rejected", "malformed:peer", "198.51.100.2", "https", "", http.StatusForbidden, ""},
 	} {
-		r := requestWithHeaders(tc.peer, tc.cf, tc.xff)
+		r := requestWithHeaders(tc.peer, tc.cf, "")
+		if tc.xfp != "" {
+			r.Header.Set("X-Forwarded-Proto", tc.xfp)
+		}
+		if tc.visitor != "" {
+			r.Header.Set("CF-Visitor", tc.visitor)
+		}
 		r.Header.Set("x-api-key", "test-key")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
 		if rec.Code != tc.status {
-			t.Fatalf("middleware HTTP %d, want %d (%s)", rec.Code, tc.status, rec.Body.String())
+			t.Fatalf("%s: middleware HTTP %d, want %d (%s)", tc.name, rec.Code, tc.status, rec.Body.String())
+		}
+		if tc.status == http.StatusNoContent && (gotProto != tc.wantProto || gotHTTPS != (tc.wantProto == "https")) {
+			t.Fatalf("%s: proto=%q https=%v, want %q", tc.name, gotProto, gotHTTPS, tc.wantProto)
 		}
 		if tc.status == http.StatusForbidden && (!strings.Contains(rec.Body.String(), `"error"`) || rec.Header().Get("Content-Type") != "application/json") {
 			t.Fatal("middleware error is not JSON")
 		}
 	}
-	if calls != 1 {
-		t.Fatalf("rejected requests reached handler: %d calls", calls)
+	if calls != 3 {
+		t.Fatalf("unexpected handler call count: %d", calls)
 	}
 	r := requestWithHeaders("198.51.100.2:1234", "192.0.2.9", "192.0.2.9")
 	if ClientIP(r) != "198.51.100.2" {
@@ -135,38 +146,7 @@ func TestRuntimeValidationAndAtomicUpdate(t *testing.T) {
 	if b.ClientIP(r) != "198.51.100.2" {
 		t.Fatal("invalid update replaced active snapshot")
 	}
-	for _, team := range []string{
-		"http://team.cloudflareaccess.com", "https://team.cloudflareaccess.com:443",
-		"https://team.cloudflareaccess.com.", "https://team.sub.cloudflareaccess.com",
-		"https://team.cloudflareaccess.com.evil.test", "https://team@evil.cloudflareaccess.com",
-		"https://team.cloudflareaccess.com/cdn-cgi/access/certs", "https://team.cloudflareaccess.com?",
-		"https://team.cloudflareaccess.com#x", "https://-team.cloudflareaccess.com", "https://127.0.0.1",
-	} {
-		if _, err := NewBoundary(config.Runtime{CFAccessTeamDomain: team, CFAccessAudience: "aud"}); err == nil {
-			t.Errorf("accepted unsafe team %q", team)
-		}
-	}
-	for _, invalid := range []config.Runtime{
-		{TrustedProxies: []string{"::ffff:192.0.2.0/80"}},
-		{CFAccessAudience: "aud"}, {CFAccessRequireMail: true},
-		{CFAccessTeamDomain: "https://team.cloudflareaccess.com"},
-	} {
-		if _, err := NewBoundary(invalid); err == nil {
-			t.Errorf("accepted invalid Runtime %+v", invalid)
-		}
-	}
-	access := config.Runtime{CFAccessTeamDomain: "https://TEAM.cloudflareaccess.com", CFAccessAudience: "aud"}
-	if err := b.Update(access); err != nil {
-		t.Fatal(err)
-	}
-	first := b.snapshot().access.cache
-	access.CFAccessAudience = "other-aud"
-	access.CFAccessRequireMail = true
-	if err := b.Update(access); err != nil || b.snapshot().access.cache != first {
-		t.Fatal("same team did not retain JWKS cache")
-	}
-	access.CFAccessTeamDomain = "https://other.cloudflareaccess.com"
-	if err := b.Update(access); err != nil || b.snapshot().access.cache == first {
-		t.Fatal("different teams shared a JWKS cache")
+	if _, err := NewBoundary(config.Runtime{TrustedProxies: []string{"::ffff:192.0.2.0/80"}}); err == nil {
+		t.Error("accepted invalid IPv4-mapped proxy CIDR")
 	}
 }

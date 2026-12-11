@@ -101,14 +101,18 @@ func TestRealGitHubSettingsPreserveSecretsAndDisconnect(t *testing.T) {
 	}
 }
 
-func TestRealRuntimeAliasesAndSessionCSRF(t *testing.T) {
+func TestRealRuntimeSettingsAndSessionCSRF(t *testing.T) {
 	f := newRealFixture(t)
 	WithManagement(&realSettingsStore{service: f.security}, nil, nil)(f.server)
-	for _, path := range []string{"/api/v1/settings/runtime", "/api/v1/settings/cloudflared"} {
-		w := f.do("GET", path, "", "", true)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), `"public_url":"https://bucket.example"`) {
-			t.Fatal(path, w.Code, w.Body.String())
-		}
+	w := f.do("GET", "/api/v1/settings/runtime", "", "", true)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"public_url":"https://bucket.example"`) {
+		t.Fatal("/api/v1/settings/runtime", w.Code, w.Body.String())
+	}
+	if w := f.do("GET", "/api/v1/settings/cloudflared", "", "", true); w.Code != 404 {
+		t.Fatal("removed cloudflared settings route should return 404", w.Code)
+	}
+	if w := f.do("GET", "/api/v1/diagnostics/cloudflared", "", "", true); w.Code != 404 {
+		t.Fatal("removed cloudflared diagnostics route should return 404", w.Code)
 	}
 	value := f.cfg.Runtime()
 	value.PublicURL = "https://new-bucket.example"
@@ -116,7 +120,7 @@ func TestRealRuntimeAliasesAndSessionCSRF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := f.do("PUT", "/api/v1/settings/cloudflared", string(body), "", true)
+	w = f.do("PUT", "/api/v1/settings/runtime", string(body), "", true)
 	if w.Code != 200 || f.cfg.Runtime().PublicURL != value.PublicURL {
 		t.Fatal(w.Code, w.Body.String(), f.cfg.Runtime())
 	}
@@ -131,6 +135,6 @@ func TestRealRuntimeAliasesAndSessionCSRF(t *testing.T) {
 		t.Fatal("stale origin accepted after runtime change", w.Code)
 	}
 	if w := f.do("GET", "/api/v1/settings/runtime", "", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), value.PublicURL) {
-		t.Fatal("runtime aliases diverged", w.Code, w.Body.String())
+		t.Fatal("runtime update did not persist", w.Code, w.Body.String())
 	}
 }

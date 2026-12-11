@@ -14,25 +14,20 @@ import (
 )
 
 var (
-	ErrTunnelRequired = errors.New("trusted Cloudflare ingress required")
-	ErrAccessDenied   = errors.New("Cloudflare Access denied")
-	ErrInvalidPeer    = errors.New("invalid remote address")
+	ErrInvalidPeer = errors.New("invalid remote address")
 )
 
-// RequestIdentity contains only peer-derived IPs and verified Access claims.
+// RequestIdentity contains peer-derived client IP and proxy/scheme metadata.
 type RequestIdentity struct {
 	ClientIP      string `json:"client_ip"`
 	PeerIP        string `json:"peer_ip"`
 	TrustedProxy  bool   `json:"trusted_proxy"`
 	ViaCloudflare bool   `json:"via_cloudflare"`
-	Email         string `json:"email,omitempty"`
-	Subject       string `json:"subject,omitempty"`
+	Proto         string `json:"proto"`
 }
 
 type boundaryState struct {
-	proxies       []netip.Prefix
-	requireTunnel bool
-	access        *accessVerifier
+	proxies []netip.Prefix
 }
 
 // Boundary is safe for concurrent requests and runtime updates. Trusted proxies
@@ -51,7 +46,7 @@ func NewBoundary(runtime config.Runtime) (*Boundary, error) {
 }
 
 // Update validates before replacing the snapshot; a rejected update changes
-// nothing. Only the boundary-related Runtime fields are consumed.
+// nothing. Only the proxy trust boundary fields are consumed.
 func (b *Boundary) Update(runtime config.Runtime) error {
 	prefixes := make([]netip.Prefix, 0, len(runtime.TrustedProxies))
 	for _, raw := range runtime.TrustedProxies {
@@ -67,27 +62,10 @@ func (b *Boundary) Update(runtime config.Runtime) error {
 		}
 		prefixes = append(prefixes, prefix.Masked())
 	}
-	issuer, err := validateAccessSettings(runtime)
-	if err != nil {
-		return err
-	}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	next := boundaryState{proxies: prefixes, requireTunnel: runtime.CFRequireTunnel}
-	if issuer != "" {
-		var cache *jwksCache
-		if b.state.access != nil && b.state.access.issuer == issuer {
-			cache = b.state.access.cache
-		} else {
-			cache = newJWKSCache(issuer)
-		}
-		next.access = &accessVerifier{
-			issuer: issuer, audience: runtime.CFAccessAudience,
-			requireEmail: runtime.CFAccessRequireMail, cache: cache,
-		}
-	}
-	b.state = next
+	b.state = boundaryState{proxies: prefixes}
 	return nil
 }
 
@@ -126,12 +104,51 @@ func headerAddress(raw string) (netip.Addr, bool) {
 	return addr.Unmap(), true
 }
 
+func resolveProto(r *http.Request, trusted bool) string {
+	proto := "http"
+	if r.TLS != nil {
+		proto = "https"
+	}
+	if !trusted {
+		return proto
+	}
+	if xfp := r.Header.Values("X-Forwarded-Proto"); len(xfp) == 1 {
+		first, _, _ := strings.Cut(xfp[0], ",")
+		switch strings.ToLower(strings.TrimSpace(first)) {
+		case "https":
+			return "https"
+		case "http":
+			return "http"
+		}
+	}
+	if visitor := r.Header.Values("CF-Visitor"); len(visitor) == 1 && len(visitor[0]) <= 256 {
+		var parsed struct {
+			Scheme string `json:"scheme"`
+		}
+		if json.Unmarshal([]byte(visitor[0]), &parsed) == nil {
+			switch strings.ToLower(strings.TrimSpace(parsed.Scheme)) {
+			case "https":
+				return "https"
+			case "http":
+				return "http"
+			}
+		}
+	}
+	return proto
+}
+
 func resolveIdentity(r *http.Request, state boundaryState) (RequestIdentity, error) {
 	peer, err := peerAddress(r.RemoteAddr)
 	if err != nil {
 		return RequestIdentity{}, err
 	}
-	id := RequestIdentity{ClientIP: peer.String(), PeerIP: peer.String(), TrustedProxy: state.trusts(peer)}
+	trusted := state.trusts(peer)
+	id := RequestIdentity{
+		ClientIP:     peer.String(),
+		PeerIP:       peer.String(),
+		TrustedProxy: trusted,
+		Proto:        resolveProto(r, trusted),
+	}
 	if !id.TrustedProxy {
 		return id, nil
 	}
@@ -189,30 +206,9 @@ func (b *Boundary) ClientIP(r *http.Request) string {
 	return id.ClientIP
 }
 
-// Check enforces the optional ingress and Access policies, not application auth.
-// HTTP headers cannot prove a cloudflared process: Tunnel enforcement also needs
-// a loopback-only origin or network ACL that restricts the trusted ingress.
+// Check resolves the peer-derived client IP and proxy scheme metadata.
 func (b *Boundary) Check(r *http.Request) (RequestIdentity, error) {
-	state := b.snapshot()
-	id, err := resolveIdentity(r, state)
-	if err != nil {
-		return id, err
-	}
-	if state.requireTunnel && (!id.TrustedProxy || !id.ViaCloudflare) {
-		return id, ErrTunnelRequired
-	}
-	if state.access != nil {
-		values := r.Header.Values("Cf-Access-Jwt-Assertion")
-		if len(values) != 1 || values[0] == "" {
-			return id, ErrAccessDenied
-		}
-		claims, err := state.access.verify(r.Context(), values[0])
-		if err != nil {
-			return id, fmt.Errorf("%w: %v", ErrAccessDenied, err)
-		}
-		id.Email, id.Subject = claims.Email, claims.Subject
-	}
-	return id, nil
+	return resolveIdentity(r, b.snapshot())
 }
 
 type identityContextKey struct{}
@@ -235,21 +231,31 @@ func ClientIP(r *http.Request) string {
 	return peer.String()
 }
 
+// Proto returns the resolved request scheme ("http" or "https") from trusted
+// proxy headers or direct TLS state.
+func Proto(r *http.Request) string {
+	if id, ok := IdentityFromContext(r.Context()); ok && id.Proto != "" {
+		return id.Proto
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+// IsHTTPS reports whether the client connection is HTTPS directly or via a trusted proxy.
+func IsHTTPS(r *http.Request) bool {
+	return Proto(r) == "https"
+}
+
 func (b *Boundary) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := b.Check(r)
 		if err != nil {
-			status, message := http.StatusForbidden, ErrInvalidPeer.Error()
-			switch {
-			case errors.Is(err, ErrTunnelRequired):
-				message = ErrTunnelRequired.Error()
-			case errors.Is(err, ErrAccessDenied):
-				status, message = http.StatusUnauthorized, ErrAccessDenied.Error()
-			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(status)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": ErrInvalidPeer.Error()})
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityContextKey{}, id)))

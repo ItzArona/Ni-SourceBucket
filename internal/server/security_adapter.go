@@ -49,7 +49,7 @@ func (a *SecurityAdapter) Login(ctx context.Context, user, password, ip, userAge
 	if err != nil {
 		return Session{}, securityError(err)
 	}
-	return Session{Token: raw, CSRF: a.csrf(raw), Username: identity.Username, ExpiresAt: time.Now().Add(24 * time.Hour)}, nil
+	return Session{Token: raw, CSRF: a.csrf(raw), Username: identity.Username, DisplayName: identity.DisplayName, Avatar: identity.Avatar, ExpiresAt: time.Now().Add(24 * time.Hour)}, nil
 }
 
 func (a *SecurityAdapter) recordLoginAudit(ctx context.Context, ip string, status int) error {
@@ -68,11 +68,26 @@ func (a *SecurityAdapter) Authenticate(ctx context.Context, c Credentials) (Prin
 	if err != nil {
 		return Principal{}, securityError(err)
 	}
-	principal := Principal{Name: actor.Username, Session: source == security.AuthSession, identity: actor, ip: c.IP}
+	principal := Principal{Name: actor.Username, DisplayName: actor.DisplayName, Avatar: actor.Avatar, Session: source == security.AuthSession, identity: actor, ip: c.IP}
 	if principal.Session {
 		principal.CSRF = a.csrf(raw)
 	}
 	return principal, nil
+}
+
+func (a *SecurityAdapter) UpdateProfile(ctx context.Context, p Principal, displayName, avatar *string) (Principal, error) {
+	actor, ok := p.identity.(security.Actor)
+	if !ok {
+		return Principal{}, ErrUnauthorized
+	}
+	updated, err := a.service.UpdateProfile(ctx, actor, security.ProfileInput{DisplayName: displayName, Avatar: avatar})
+	if err != nil {
+		return Principal{}, securityError(err)
+	}
+	p.Name = updated.Username
+	p.DisplayName = updated.DisplayName
+	p.Avatar = updated.Avatar
+	return p, nil
 }
 func (a *SecurityAdapter) Authorize(ctx context.Context, p Principal, action, projectID, ip string) error {
 	actor, ok := p.identity.(security.Actor)
