@@ -26,21 +26,21 @@ function Invoke-Checked {
 
 Push-Location -LiteralPath $root
 try {
-    # Windows can expose multiple npm.cmd paths; invoke exactly one executable.
+    # Windows can expose multiple pnpm.cmd paths; invoke exactly one executable.
     $go = (Get-Command go -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $npmName = 'npm'
+    $pnpmName = 'pnpm'
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        $npmName = 'npm.cmd'
+        $pnpmName = 'pnpm.cmd'
     }
-    $npm = (Get-Command $npmName -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $pnpm = (Get-Command $pnpmName -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     if (-not (Test-Path -LiteralPath $keepPath -PathType Leaf)) {
         throw 'Missing tracked web/dist/.keep; restore the placeholder before building.'
     }
     $keep = [System.IO.File]::ReadAllText($keepPath)
-    Invoke-Checked -Command $npm -Arguments @('--prefix', $web, 'ci')
+    Invoke-Checked -Command $pnpm -Arguments @('install', '--frozen-lockfile')
     try {
-        Invoke-Checked -Command $npm -Arguments @('--prefix', $web, 'run', 'build')
+        Invoke-Checked -Command $pnpm -Arguments @('--dir', $web, 'run', 'build')
     }
     finally {
         # Vite empties dist. Retain the tracked placeholder, including on failure.
@@ -48,7 +48,7 @@ try {
         [System.IO.File]::WriteAllText($keepPath, $keep, [System.Text.UTF8Encoding]::new($false))
     }
     Invoke-Checked -Command $node -Arguments @((Join-Path $PSScriptRoot 'check-dist.mjs'))
-    Invoke-Checked -Command $npm -Arguments @('--prefix', $web, 'test')
+    Invoke-Checked -Command $pnpm -Arguments @('--dir', $web, 'run', 'test')
 
     $env:CGO_ENABLED = '0'
     $env:GOWORK = 'off'

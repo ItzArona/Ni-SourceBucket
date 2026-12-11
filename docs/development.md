@@ -6,26 +6,41 @@
 
 - Go 1.24 或更新版本。
 - Node.js：22.x 的 22.12+、24.x 或 26+，具体约束见 [`web/package.json`](../web/package.json)。
-- npm、Git；Windows 使用 PowerShell 5.1+，Unix 环境或 Git Bash 使用 Bash。
+- pnpm 10+、Git；Windows 使用 PowerShell 5.1+，Unix 环境或 Git Bash 使用 Bash。
 - 可选：执行 Go race 检查需要本机 C 编译器；浏览器 E2E 需要 Python、Playwright 和本机 Edge / Chrome。
 
-依赖版本由 `go.mod`、`go.sum` 和 `web/package-lock.json` 固定。使用 `npm ci` 和只读 Go 模式验证，不用全量更新依赖替代安装。
+依赖版本由 `go.mod`、`go.sum` 和 `pnpm-lock.yaml` 固定。使用 `pnpm install --frozen-lockfile` 和只读 Go 模式验证，不用全量更新依赖替代安装。
+
+## 日常开发与预览
+
+在仓库根目录执行：
+
+```sh
+pnpm install      # 安装前端依赖
+pnpm dev          # 启动 Go 后端 + Vite 前端热更新（自动代理 /api、/healthz、/bootstrap）
+pnpm build        # 构建前端（保留 web/dist/.keep 并校验产物）并编译当前平台二进制
+pnpm preview      # 启动当前平台二进制预览生产态（未构建时自动构建）
+pnpm typecheck    # 前端 TypeScript 类型检查
+pnpm test         # 运行前端测试与 Go 测试
+```
+
+也可以按需单独运行：`pnpm dev:web`、`pnpm dev:server`、`pnpm build:web`、`pnpm build:server`、`pnpm preview:web`。
 
 ## 项目结构
 
-| 路径 | 职责 |
-| --- | --- |
-| `cmd/sourcebucket` | 启动入口、组件接线与服务生命周期 |
-| `internal/config` | 启动配置、密钥持久化与运行时设置 |
-| `internal/database` | SQLite、迁移和数据访问 |
-| `internal/security` | 初始化、登录、Token、签名链接和加密凭据 |
-| `internal/server` | HTTP API、权限边界与文件发布流程 |
-| `internal/storage` | 本地磁盘与 GitHub 存储后端 |
-| `internal/minecraft` | 有界 ZIP / JAR 元数据解析与文件哈希 |
-| `internal/cloudflare` | 可信代理、Access 验证、隧道配置与诊断 |
-| `web/src` | React 管理台 |
-| `web/embed.go` | 编译产物嵌入与 SPA 静态资源处理 |
-| `scripts` | 正式构建、资源检查与真实单文件 E2E |
+| 路径                  | 职责                                    |
+| --------------------- | --------------------------------------- |
+| `cmd/sourcebucket`    | 启动入口、组件接线与服务生命周期        |
+| `internal/config`     | 启动配置、密钥持久化与运行时设置        |
+| `internal/database`   | SQLite、迁移和数据访问                  |
+| `internal/security`   | 初始化、登录、Token、签名链接和加密凭据 |
+| `internal/server`     | HTTP API、权限边界与文件发布流程        |
+| `internal/storage`    | 本地磁盘与 GitHub 存储后端              |
+| `internal/minecraft`  | 有界 ZIP / JAR 元数据解析与文件哈希     |
+| `internal/cloudflare` | 可信代理、Access 验证、隧道配置与诊断   |
+| `web/src`             | React 管理台                            |
+| `web/embed.go`        | 编译产物嵌入与 SPA 静态资源处理         |
+| `scripts`             | 正式构建、资源检查与真实单文件 E2E      |
 
 ## 正式构建
 
@@ -45,8 +60,8 @@ bash scripts/build.sh linux amd64
 
 不传目标时使用当前 Go 目标环境或宿主平台。脚本从自身位置定位仓库，可在其他工作目录调用；执行顺序如下，任一步失败都会停止：
 
-1. `npm ci` 安装锁定依赖。
-2. `npm run build` 执行 TypeScript 检查并生成 Vite 生产资源。
+1. `pnpm install --frozen-lockfile` 安装锁定依赖。
+2. `pnpm --dir web run build` 执行 TypeScript 检查并生成 Vite 生产资源。
 3. 校验 `web/dist`，拒绝源文件、秘密路径、source map 等非发布文件。
 4. 执行前端测试。
 5. `CGO_ENABLED=0` 下校验 Go 依赖并在宿主平台执行 Go 测试。
@@ -67,9 +82,9 @@ Vite 构建会清空 dist；正式构建脚本无论成功或失败都保留 `.k
 前端：
 
 ```sh
-npm --prefix web ci
-npm --prefix web run typecheck
-npm --prefix web test
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test:web
 ```
 
 Go / PowerShell：

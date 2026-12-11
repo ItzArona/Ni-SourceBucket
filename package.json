@@ -1,0 +1,27 @@
+{
+  "name": "ni-sourcebucket",
+  "version": "0.1.0",
+  "description": "Self-hosted private Minecraft file hosting platform (Go + embedded React UI)",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "pnpm --dir web run dev",
+    "dev:server": "go run ./cmd/sourcebucket",
+    "build": "node scripts/build-app.mjs",
+    "build:web": "node scripts/build-app.mjs --web-only",
+    "build:server": "node scripts/build-app.mjs --server-only",
+    "preview": "node scripts/build-app.mjs --preview",
+    "preview:web": "pnpm --dir web run preview",
+    "typecheck": "pnpm --dir web run typecheck",
+    "test": "pnpm run test:web && pnpm run test:go",
+    "test:web": "pnpm --dir web run test",
+    "test:go": "go test -mod=readonly -count=1 ./...",
+    "check:dist": "node scripts/check-dist.mjs"
+  }
+}

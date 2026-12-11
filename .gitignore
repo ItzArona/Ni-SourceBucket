@@ -28,6 +28,7 @@ ni-sourcebucket.exe
 *.sqlite-wal
 
 # Frontend dependencies & output; the tracked placeholder is always retained.
+/node_modules/
 /web/node_modules/
 /web/dist/*
 !/web/dist/.keep

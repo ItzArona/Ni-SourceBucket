@@ -22,14 +22,23 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 
 ### 1. 获取源码并构建
 
-需要 **Go 1.24+**、npm，以及符合 [前端 engines](web/package.json) 的 Node.js：22.x 的 22.12+、24.x 或 26+。正式构建使用 `CGO_ENABLED=0`，无需 C 编译器。
+需要 **Go 1.24+**、**pnpm 10+**，以及符合 [前端 engines](web/package.json) 的 Node.js：22.x 的 22.12+、24.x 或 26+。正式构建使用 `CGO_ENABLED=0`，无需 C 编译器。
 
 ```sh
 git clone https://github.com/ItzArona/Ni-SourceBucket.git
 cd Ni-SourceBucket
+pnpm install
 ```
 
-Windows PowerShell 5.1+：
+快速开发与预览：
+
+```sh
+pnpm dev      # 同时启动 Go 后端 (127.0.0.1:8480) 与 Vite 前端热更新 (127.0.0.1:5173)
+pnpm build    # 构建前端并编译当前平台的单文件二进制
+pnpm preview  # 启动编译后的单文件二进制预览生产态
+```
+
+Windows PowerShell 5.1+（正式完整构建含测试）：
 
 ```powershell
 powershell -NoProfile -File .\scripts\build.ps1 -TargetOS windows -TargetArch amd64

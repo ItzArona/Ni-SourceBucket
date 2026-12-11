@@ -9,7 +9,7 @@ if [[ $# -gt 2 ]]; then
     printf 'Usage: bash scripts/build.sh [GOOS [GOARCH]]\n' >&2
     exit 2
 fi
-for command in node npm go; do
+for command in node pnpm go; do
     command -v "$command" >/dev/null || { printf 'Required command not found: %s\n' "$command" >&2; exit 1; }
 done
 if [[ ! -f "$keep" ]]; then
@@ -26,11 +26,11 @@ restore_keep() {
 trap restore_keep EXIT
 trap 'printf "Build failed at line %s; no later build step was run.\n" "$LINENO" >&2' ERR
 
-npm --prefix "$web" ci
-npm --prefix "$web" run build
+pnpm --dir "$root" install --frozen-lockfile
+pnpm --dir "$web" run build
 restore_keep
 node "$root/scripts/check-dist.mjs"
-npm --prefix "$web" test
+pnpm --dir "$web" run test
 
 export CGO_ENABLED=0 GOWORK=off
 host_os="$(go env GOHOSTOS)"
