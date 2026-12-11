@@ -31,7 +31,7 @@ const (
 	maxIcon     = int64(512 << 10)
 )
 
-var documents = []string{"fabric.mod.json", "quilt.mod.json", "meta-inf/mods.toml", "meta-inf/neoforge.mods.toml", "modrinth.index.json", "manifest.json", "pack.mcmeta", "meta-inf/manifest.mf"}
+var documents = []string{"fabric.mod.json", "quilt.mod.json", "meta-inf/mods.toml", "meta-inf/neoforge.mods.toml", "mcmod.info", "plugin.yml", "paper-plugin.yml", "modrinth.index.json", "manifest.json", "pack.mcmeta", "meta-inf/manifest.mf"}
 var loaderIDs = map[string]string{"fabric": "fabric", "fabricloader": "fabric", "fabric-loader": "fabric", "quilt": "quilt", "quilt_loader": "quilt", "quilt-loader": "quilt", "forge": "forge", "neoforge": "neoforge"}
 
 type archive map[string][]*zip.File
@@ -99,13 +99,28 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 		return m, fmt.Errorf("archive size changed while hashing")
 	}
 	m.SHA1, m.SHA512 = hex.EncodeToString(h1.Sum(nil)), hex.EncodeToString(h512.Sum(nil))
-	for i, key := range documents[:7] {
-		if len(a[key]) == 0 || (i >= 4 && (m.Type != "" || ext == ".jar")) {
+	for i, key := range documents[:10] {
+		if len(a[key]) == 0 || (i >= 7 && (m.Type != "" || ext == ".jar")) {
 			continue
 		}
 		data, e := a.read(key, maxMetadata)
 		if e != nil {
 			return m, e
+		}
+		if key == "mcmod.info" {
+			e = a.mcmodInfo(&m, data)
+			if e != nil {
+				return m, fmt.Errorf("%s: %w", key, e)
+			}
+			m.Type = "mod"
+			continue
+		}
+		if key == "plugin.yml" || key == "paper-plugin.yml" {
+			a.pluginYAML(&m, key, string(data))
+			if m.Type == "" {
+				m.Type = "mod"
+			}
+			continue
 		}
 		d := map[string]any{}
 		if strings.HasSuffix(key, ".toml") {
@@ -128,12 +143,24 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 			m.Type = "mod"
 		}
 	}
-	if ext != ".jar" && (m.Type == "" || m.Type == "resourcepack") {
+	if ext != ".jar" && (m.Type == "" || m.Type == "resourcepack" || m.Type == "datapack") {
+		hasShaders, hasData, hasAssets := false, false, false
 		for key := range a {
 			if strings.HasPrefix(key, "shaders/") {
-				m.Type = "shader"
-				break
+				hasShaders = true
+			} else if strings.HasPrefix(key, "data/") {
+				hasData = true
+			} else if strings.HasPrefix(key, "assets/") {
+				hasAssets = true
 			}
+		}
+		switch {
+		case hasShaders:
+			m.Type = "shader"
+		case m.Type == "resourcepack" && hasData && !hasAssets:
+			m.Type = "datapack"
+		case m.Type == "" && hasData && !hasAssets:
+			m.Type = "datapack"
 		}
 	}
 	if ext != ".jar" && m.Type != "mod" {
@@ -170,6 +197,8 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 			switch {
 			case ext == ".mrpack" || strings.Contains(lower, "modpack"):
 				m.Type = "modpack"
+			case strings.Contains(lower, "datapack") || strings.Contains(lower, "data_pack") || strings.Contains(lower, "data-pack"):
+				m.Type = "datapack"
 			case strings.Contains(lower, "shader"):
 				m.Type = "shader"
 			case strings.Contains(lower, "resource") || strings.Contains(lower, "texture"):
@@ -268,6 +297,80 @@ func (a archive) forge(m *domain.Metadata, key string, d map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func (a archive) mcmodInfo(m *domain.Metadata, data []byte) error {
+	var list []map[string]any
+	if err := json.Unmarshal(data, &list); err != nil {
+		var wrapper struct {
+			ModList []map[string]any `json:"modList"`
+		}
+		if err2 := json.Unmarshal(data, &wrapper); err2 != nil || len(wrapper.ModList) == 0 {
+			return fmt.Errorf("invalid mcmod.info")
+		}
+		list = wrapper.ModList
+	}
+	if len(list) == 0 {
+		return fmt.Errorf("empty mcmod.info")
+	}
+	add(&m.Loaders, "forge")
+	for _, mod := range list {
+		apply(m, map[string]any{
+			"id":          mod["modid"],
+			"name":        mod["name"],
+			"description": mod["description"],
+			"version":     mod["version"],
+			"authors":     mod["authorList"],
+		})
+		if mc := plain(mod["mcversion"]); mc != "" {
+			add(&m.MCVersions, mc)
+		}
+		if err := a.icon(m, mod["logoFile"]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a archive) pluginYAML(m *domain.Metadata, key, content string) {
+	loader := "spigot"
+	if key == "paper-plugin.yml" {
+		loader = "paper"
+	}
+	add(&m.Loaders, loader)
+	for _, rawLine := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		if len(rawLine) == 0 || rawLine[0] == ' ' || rawLine[0] == '\t' || strings.HasPrefix(strings.TrimSpace(rawLine), "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(rawLine, ":")
+		if !ok {
+			continue
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+		v = strings.Trim(v, `"'`)
+		if v == "" {
+			continue
+		}
+		switch k {
+		case "name":
+			if m.Name == "" {
+				m.Name = plain(v)
+			}
+		case "version":
+			if m.Version == "" {
+				m.Version = plain(v)
+			}
+		case "description":
+			if m.Summary == "" {
+				m.Summary = plain(v)
+			}
+		case "author":
+			add(&m.Authors, plain(v))
+		case "api-version":
+			add(&m.MCVersions, plain(v))
+		}
+	}
 }
 
 func (a archive) pack(m *domain.Metadata, key string, d map[string]any) {

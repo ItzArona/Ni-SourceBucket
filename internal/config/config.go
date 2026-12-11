@@ -34,11 +34,9 @@ type Config struct {
 	GeneratedBoot           bool
 	InitAdminUser           string
 	InitAdminPass           string
+	ResetAdminUser          string
+	ResetAdminPass          string
 	TrustedProxies          []string
-	CFRequireTunnel         bool
-	CFAccessRequireMail     bool
-	CFAccessTeamDomain      string
-	CFAccessAudience        string
 	DefaultStorage          string
 	GitHubAuthMode          string
 	GitHubToken             string
@@ -50,13 +48,9 @@ type Config struct {
 }
 
 type Runtime struct {
-	PublicURL           string   `json:"public_url"`
-	TrustedProxies      []string `json:"trusted_proxies"`
-	CFRequireTunnel     bool     `json:"cf_require_tunnel"`
-	CFAccessRequireMail bool     `json:"cf_access_require_email"`
-	CFAccessTeamDomain  string   `json:"cf_access_team_domain"`
-	CFAccessAudience    string   `json:"cf_access_audience"`
-	DefaultStorage      string   `json:"default_storage"`
+	PublicURL      string   `json:"public_url"`
+	TrustedProxies []string `json:"trusted_proxies"`
+	DefaultStorage string   `json:"default_storage"`
 }
 
 func Load(envPath string) (*Config, error) {
@@ -90,8 +84,9 @@ func Load(envPath string) (*Config, error) {
 	cfg := &Config{
 		EnvFilePath: envPath, Host: value("NSB_HOST", "127.0.0.1"), Port: port,
 		DataDir: dataDir, DBPath: value("NSB_DB_PATH", filepath.Join(dataDir, "sourcebucket.db")),
-		StorageDir:    value("NSB_STORAGE_DIR", filepath.Join(dataDir, "blobs")),
-		InitAdminUser: strings.TrimSpace(get("NSB_INIT_ADMIN_USER", "")), InitAdminPass: get("NSB_INIT_ADMIN_PASS", ""),
+		StorageDir:     value("NSB_STORAGE_DIR", filepath.Join(dataDir, "blobs")),
+		InitAdminUser:  strings.TrimSpace(get("NSB_INIT_ADMIN_USER", "")), InitAdminPass: get("NSB_INIT_ADMIN_PASS", ""),
+		ResetAdminUser: strings.TrimSpace(get("NSB_RESET_ADMIN_USER", "")), ResetAdminPass: get("NSB_RESET_ADMIN_PASS", ""),
 		GitHubAuthMode: value("NSB_GITHUB_AUTH_MODE", "none"), GitHubToken: get("NSB_GITHUB_TOKEN", ""),
 		GitHubRepo: get("NSB_GITHUB_REPO", ""), GitHubBranch: value("NSB_GITHUB_BRANCH", "main"),
 		GitHubAppID: get("NSB_GITHUB_APP_ID", ""), GitHubInstallationID: get("NSB_GITHUB_INSTALLATION_ID", ""),
@@ -110,19 +105,14 @@ func Load(envPath string) (*Config, error) {
 			cfg.TrustedProxies = append(cfg.TrustedProxies, p)
 		}
 	}
-	for key, target := range map[string]*bool{"NSB_CF_REQUIRE_TUNNEL": &cfg.CFRequireTunnel, "NSB_CF_ACCESS_REQUIRE_EMAIL": &cfg.CFAccessRequireMail} {
-		*target, err = strconv.ParseBool(value(key, "false"))
-		if err != nil {
-			return nil, fmt.Errorf("%s must be true or false", key)
-		}
-	}
-	cfg.CFAccessTeamDomain = strings.TrimRight(get("NSB_CF_ACCESS_TEAM_DOMAIN", ""), "/")
-	cfg.CFAccessAudience = get("NSB_CF_ACCESS_AUDIENCE", "")
 	if err := ValidateRuntime(cfg.Runtime()); err != nil {
 		return nil, err
 	}
 	if (cfg.InitAdminUser == "") != (cfg.InitAdminPass == "") {
 		return nil, errors.New("both NSB_INIT_ADMIN_USER and NSB_INIT_ADMIN_PASS are required for headless setup")
+	}
+	if cfg.ResetAdminUser != "" && cfg.ResetAdminPass == "" {
+		return nil, errors.New("NSB_RESET_ADMIN_PASS is required when NSB_RESET_ADMIN_USER is set")
 	}
 	for _, dir := range []string{cfg.DataDir, filepath.Dir(cfg.DBPath), cfg.StorageDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -197,18 +187,6 @@ func ValidateRuntime(r Runtime) error {
 		if _, err := netip.ParsePrefix(p); err != nil {
 			return fmt.Errorf("invalid trusted proxy CIDR: %s", p)
 		}
-	}
-	if r.CFAccessTeamDomain != "" {
-		u, err := url.Parse(r.CFAccessTeamDomain)
-		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !strings.HasSuffix(u.Hostname(), ".cloudflareaccess.com") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("Access team domain must be https://TEAM.cloudflareaccess.com")
-		}
-	}
-	if (r.CFAccessTeamDomain == "") != (r.CFAccessAudience == "") {
-		return errors.New("Access team domain and audience must be configured together")
-	}
-	if r.CFAccessRequireMail && r.CFAccessTeamDomain == "" {
-		return errors.New("requiring Access email also requires JWT team domain and audience validation")
 	}
 	return nil
 }
@@ -326,7 +304,7 @@ func WriteDotEnvUpdates(path string, updates map[string]string) error {
 func (c *Config) Runtime() Runtime {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return Runtime{c.PublicURL, append([]string{}, c.TrustedProxies...), c.CFRequireTunnel, c.CFAccessRequireMail, c.CFAccessTeamDomain, c.CFAccessAudience, c.DefaultStorage}
+	return Runtime{PublicURL: c.PublicURL, TrustedProxies: append([]string{}, c.TrustedProxies...), DefaultStorage: c.DefaultStorage}
 }
 
 func (c *Config) ApplyRuntime(r Runtime) {
@@ -334,8 +312,6 @@ func (c *Config) ApplyRuntime(r Runtime) {
 	defer c.mu.Unlock()
 	c.PublicURL = strings.TrimRight(r.PublicURL, "/")
 	c.TrustedProxies = append([]string{}, r.TrustedProxies...)
-	c.CFRequireTunnel, c.CFAccessRequireMail = r.CFRequireTunnel, r.CFAccessRequireMail
-	c.CFAccessTeamDomain, c.CFAccessAudience = r.CFAccessTeamDomain, r.CFAccessAudience
 	c.DefaultStorage = r.DefaultStorage
 }
 
@@ -346,8 +322,6 @@ func (c *Config) ExportSafeEnvMap(includeSecrets bool) map[string]string {
 		"NSB_DATA_DIR": c.DataDir, "NSB_DB_PATH": c.DBPath, "NSB_STORAGE_DIR": c.StorageDir,
 		"NSB_MAX_UPLOAD_MB":   strconv.FormatInt(c.MaxUploadBytes/(1024*1024), 10),
 		"NSB_TRUSTED_PROXIES": strings.Join(r.TrustedProxies, ","), "NSB_DEFAULT_STORAGE": r.DefaultStorage,
-		"NSB_CF_REQUIRE_TUNNEL": strconv.FormatBool(r.CFRequireTunnel), "NSB_CF_ACCESS_REQUIRE_EMAIL": strconv.FormatBool(r.CFAccessRequireMail),
-		"NSB_CF_ACCESS_TEAM_DOMAIN": r.CFAccessTeamDomain, "NSB_CF_ACCESS_AUDIENCE": r.CFAccessAudience,
 	}
 	if includeSecrets {
 		m["NSB_MASTER_KEY"] = hex.EncodeToString(c.MasterKey)

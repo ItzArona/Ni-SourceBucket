@@ -20,13 +20,18 @@ import (
 // Service is the authenticated business boundary. Its Actor values bind to
 // hashed credentials, which are checked again for every sensitive operation.
 type Service struct {
-	store     *database.Store
-	cfg       *config.Config
-	master    []byte
-	signing   []byte
-	dummyHash string
-	now       func() time.Time
-	runtimeMu sync.Mutex
+	store          *database.Store
+	cfg            *config.Config
+	master         []byte
+	signing        []byte
+	dummyHash      string
+	now            func() time.Time
+	runtimeMu      sync.Mutex
+	adminRecovered bool
+}
+
+func (s *Service) AdminRecovered() bool {
+	return s != nil && s.adminRecovered
 }
 
 func New(db *database.Store, cfg *config.Config) (*Service, error) {
@@ -56,7 +61,57 @@ func New(db *database.Store, cfg *config.Config) (*Service, error) {
 			}
 		}
 	}
+	if cfg.ResetAdminUser != "" && cfg.ResetAdminPass == "" {
+		return nil, fmt.Errorf("%w: NSB_RESET_ADMIN_PASS is required when NSB_RESET_ADMIN_USER is set", ErrInvalid)
+	}
+	if cfg.ResetAdminPass != "" {
+		if err := s.applyAdminReset(context.Background(), cfg.ResetAdminUser, cfg.ResetAdminPass); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
+}
+
+func (s *Service) applyAdminReset(ctx context.Context, newUsername, newPassword string) error {
+	newUsername = strings.TrimSpace(newUsername)
+	if newUsername != "" && !validUsername(newUsername) {
+		return fmt.Errorf("%w: invalid NSB_RESET_ADMIN_USER", ErrInvalid)
+	}
+	passwordHash, err := HashPassword(newPassword)
+	if err != nil {
+		return fmt.Errorf("invalid NSB_RESET_ADMIN_PASS: %w", err)
+	}
+	tx, err := s.store.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var adminID, currentUsername string
+	err = tx.QueryRowContext(ctx, "SELECT id, username FROM users WHERE role='admin'").Scan(&adminID, &currentUsername)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	targetUsername := currentUsername
+	if newUsername != "" {
+		targetUsername = newUsername
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET username=?, password_hash=?, revoked=0 WHERE id=?", targetUsername, passwordHash, adminID); err != nil {
+		return mapDBError(err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET revoked=1 WHERE user_id=?", adminID); err != nil {
+		return err
+	}
+	if err := insertAudit(ctx, tx, adminID, "admin.recovery", "env_reset", "", 200, s.now().Unix()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.adminRecovered = true
+	return nil
 }
 
 func (s *Service) BootstrapStatus(ctx context.Context) (BootstrapStatus, error) {
@@ -134,7 +189,7 @@ func validUsername(value string) bool {
 func (s *Service) Login(ctx context.Context, username, password, ip, userAgent string) (User, string, error) {
 	var user User
 	var hash string
-	err := s.store.DB().QueryRowContext(ctx, "SELECT id,username,role,password_hash FROM users WHERE username=? COLLATE NOCASE AND revoked=0", strings.TrimSpace(username)).Scan(&user.ID, &user.Username, &user.Role, &hash)
+	err := s.store.DB().QueryRowContext(ctx, "SELECT id,username,display_name,avatar,role,password_hash FROM users WHERE username=? COLLATE NOCASE AND revoked=0", strings.TrimSpace(username)).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Avatar, &user.Role, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = VerifyPassword(s.dummyHash, password)
 		return User{}, "", ErrUnauthorized
@@ -201,8 +256,8 @@ func (s *Service) Authenticate(ctx context.Context, credential string, source Au
 	}
 	defer tx.Rollback()
 	if source == AuthSession {
-		err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,c.id FROM sessions c JOIN users u ON u.id=c.user_id
-			WHERE c.secret_hash=? AND c.revoked=0 AND c.expires_at>? AND u.revoked=0`, hash[:], s.now().Unix()).Scan(&actor.ID, &actor.Username, &actor.Role, &actor.SessionID)
+		err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.display_name,u.avatar,u.role,c.id FROM sessions c JOIN users u ON u.id=c.user_id
+			WHERE c.secret_hash=? AND c.revoked=0 AND c.expires_at>? AND u.revoked=0`, hash[:], s.now().Unix()).Scan(&actor.ID, &actor.Username, &actor.DisplayName, &actor.Avatar, &actor.Role, &actor.SessionID)
 	} else {
 		var policy tokenPolicy
 		actor.ID, actor.Username, actor.Role, policy, err = s.lookupToken(ctx, tx, hash)
@@ -230,6 +285,68 @@ func (s *Service) Me(ctx context.Context, actor Actor) (User, error) {
 	defer tx.Rollback()
 	user, _, err := s.validateActor(ctx, tx, actor)
 	return user, err
+}
+
+func (s *Service) UpdateProfile(ctx context.Context, actor Actor, in ProfileInput) (User, error) {
+	if actor.source != AuthSession {
+		return User{}, ErrForbidden
+	}
+	tx, err := s.store.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	user, _, err := s.validateActor(ctx, tx, actor)
+	if err != nil {
+		return User{}, err
+	}
+	if in.DisplayName != nil {
+		name := strings.TrimSpace(*in.DisplayName)
+		if !validDisplayName(name) {
+			return User{}, fmt.Errorf("%w: invalid display_name", ErrInvalid)
+		}
+		user.DisplayName = name
+	}
+	if in.Avatar != nil {
+		if !validAvatar(*in.Avatar) {
+			return User{}, fmt.Errorf("%w: invalid avatar", ErrInvalid)
+		}
+		user.Avatar = *in.Avatar
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET display_name=?, avatar=? WHERE id=?", user.DisplayName, user.Avatar, user.ID); err != nil {
+		return User{}, mapDBError(err)
+	}
+	if err := insertAudit(ctx, tx, user.ID, "profile.update", user.ID, actor.ip, 200, s.now().Unix()); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
+func validDisplayName(value string) bool {
+	if len(value) > 128 || utf8.RuneCountInString(value) > 64 || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if r < 32 || r == 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func validAvatar(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) > 2<<20 {
+		return false
+	}
+	return strings.HasPrefix(value, "data:image/png;base64,") ||
+		strings.HasPrefix(value, "data:image/jpeg;base64,") ||
+		strings.HasPrefix(value, "data:image/webp;base64,")
 }
 
 func (s *Service) Logout(ctx context.Context, actor Actor, credential string) error {
