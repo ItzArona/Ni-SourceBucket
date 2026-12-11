@@ -42,8 +42,8 @@ func (s *Service) validateActor(ctx context.Context, tx *sql.Tx, actor Actor) (U
 	var policy tokenPolicy
 	if actor.source == AuthSession {
 		var sessionID string
-		err := tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,c.id FROM sessions c JOIN users u ON u.id=c.user_id
-			WHERE c.secret_hash=? AND c.revoked=0 AND c.expires_at>? AND u.revoked=0`, actor.credential[:], s.now().Unix()).Scan(&user.ID, &user.Username, &user.Role, &sessionID)
+		err := tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.display_name,u.avatar,u.role,c.id FROM sessions c JOIN users u ON u.id=c.user_id
+			WHERE c.secret_hash=? AND c.revoked=0 AND c.expires_at>? AND u.revoked=0`, actor.credential[:], s.now().Unix()).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Avatar, &user.Role, &sessionID)
 		if err != nil || sessionID != actor.SessionID {
 			if err == nil {
 				err = ErrUnauthorized

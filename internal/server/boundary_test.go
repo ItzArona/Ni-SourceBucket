@@ -68,8 +68,8 @@ func TestUntrustedPeerCannotSpoofIdentity(t *testing.T) {
 	}
 }
 
-func TestHealthRespectsRequiredBoundary(t *testing.T) {
-	boundary, err := cloudflare.NewBoundary(config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}, CFRequireTunnel: true})
+func TestHealthAllowsDirectAndProxiedRequests(t *testing.T) {
+	boundary, err := cloudflare.NewBoundary(config.Runtime{TrustedProxies: []string{"127.0.0.1/32"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,10 +78,11 @@ func TestHealthRespectsRequiredBoundary(t *testing.T) {
 	r.RemoteAddr = "127.0.0.1:1234"
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
-	if w.Code != 403 {
+	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	r.Header.Set("CF-Connecting-IP", "203.0.113.7")
+	r.Header.Set("X-Forwarded-Proto", "https")
 	w = httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	if w.Code != 200 {

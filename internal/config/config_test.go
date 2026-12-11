@@ -64,8 +64,7 @@ func TestRuntimeValidation(t *testing.T) {
 		t.Fatal("invalid proxy accepted")
 	}
 	base.TrustedProxies = nil
-	base.CFAccessRequireMail = true
-	if err := ValidateRuntime(base); err == nil {
-		t.Fatal("email header enforcement without JWT validation accepted")
+	if err := ValidateRuntime(base); err != nil {
+		t.Fatalf("empty trusted proxies rejected: %v", err)
 	}
 }

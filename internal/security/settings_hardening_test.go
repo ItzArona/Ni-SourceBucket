@@ -164,7 +164,7 @@ func TestRuntimeCanonicalSnapshotAndConcurrentRestart(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				<-start
-				value := config.Runtime{PublicURL: fmt.Sprintf("https://bucket-%d-%d.example", round, i), TrustedProxies: []string{"127.0.0.1/32"}, DefaultStorage: "local", CFRequireTunnel: i%2 == 0}
+				value := config.Runtime{PublicURL: fmt.Sprintf("https://bucket-%d-%d.example", round, i), TrustedProxies: []string{"127.0.0.1/32"}, DefaultStorage: "local"}
 				if err := s.UpdateRuntime(ctx, admin, value); err != nil {
 					t.Error(err)
 				}

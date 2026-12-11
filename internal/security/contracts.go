@@ -41,11 +41,13 @@ const (
 // Actor can only be constructed by authenticating with a Service. Exported
 // display fields do not grant permission; each operation revalidates binding.
 type Actor struct {
-	ID        string `json:"id"`
-	Username  string `json:"username"`
-	Role      string `json:"role"`
-	IsAPIKey  bool   `json:"is_api_key"`
-	SessionID string `json:"-"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Avatar      string `json:"avatar"`
+	Role        string `json:"role"`
+	IsAPIKey    bool   `json:"is_api_key"`
+	SessionID   string `json:"-"`
 
 	service    *Service
 	credential [32]byte
@@ -54,9 +56,16 @@ type Actor struct {
 }
 
 type User struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Avatar      string `json:"avatar"`
+	Role        string `json:"role"`
+}
+
+type ProfileInput struct {
+	DisplayName *string `json:"display_name"`
+	Avatar      *string `json:"avatar"`
 }
 
 type BootstrapStatus struct {
