@@ -35,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { api, clearCredentials, setCsrfToken } from "./api";
+import { PixelLogo } from "./Logo";
 import type { SessionStatus } from "./types";
 import { passwordError } from "./security";
 import {
@@ -67,7 +68,7 @@ function Brand({ light = false }: { light?: boolean }) {
   return (
     <Link className={`brand ${light ? "light" : ""}`} to="/">
       <span className="brand-mark">
-        <Box size={23} strokeWidth={1.5} />
+        <PixelLogo size={24} />
       </span>
       <span>
         Ni<span className="brand-dash">—</span>SourceBucket
@@ -186,7 +187,7 @@ function Landing() {
             <div className="archive-folder front">
               <div className="folder-tab" />
               <span className="folder-index">01—04</span>
-              <Box size={62} strokeWidth={0.8} />
+              <PixelLogo size={64} />
               <div className="folder-title">
                 留存世界的
                 <br />
@@ -443,7 +444,7 @@ function Shell() {
           ))}
         </nav>
         <div className="sidebar-note">
-          <Box size={24} strokeWidth={1.1} />
+          <PixelLogo size={24} />
           <p>
             每一次迭代，
             <br />
@@ -550,7 +551,7 @@ function DashboardPage() {
           </Link>
         </div>
         <div className="banner-emblem" aria-hidden="true">
-          <Box size={100} strokeWidth={0.6} />
+          <PixelLogo size={96} />
           <span>
             PRIVATE
             <br />
