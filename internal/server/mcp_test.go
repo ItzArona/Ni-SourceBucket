@@ -66,6 +66,35 @@ func TestMCPDisabledIsUniformAndPrivate(t *testing.T) {
 	}
 }
 
+func TestMCPOversizedRequestAuthenticatesAndDisabledRemainsUniform(t *testing.T) {
+	server := testServer()
+	longTarget := "/mcp?ignored=" + strings.Repeat("x", 4100)
+	for _, tc := range []struct {
+		name   string
+		key    string
+		status int
+	}{
+		{"disabled without key", "", http.StatusNotFound},
+		{"disabled with key", "api-secret", http.StatusNotFound},
+	} {
+		response := mcpHTTP(server, http.MethodPost, longTarget, mcpInitialize, tc.key, nil, nil)
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), "MCP not available") {
+			t.Fatalf("%s: %d %s", tc.name, response.Code, response.Body.String())
+		}
+	}
+	runtime := server.cfg.Runtime()
+	runtime.MCPEnabled = true
+	server.cfg.ApplyRuntime(runtime)
+	response := mcpHTTP(server, http.MethodPost, longTarget, mcpInitialize, "", nil, nil)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("oversized URI bypassed mandatory header validation: %d %s", response.Code, response.Body.String())
+	}
+	response = mcpHTTP(server, http.MethodPost, longTarget, mcpInitialize, "api-secret", nil, nil)
+	if response.Code != http.StatusRequestURITooLong {
+		t.Fatalf("authenticated oversized URI not rejected: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestMCPRequiresUnambiguousApikeyOnEveryMessage(t *testing.T) {
 	server := testServer()
 	runtime := server.cfg.Runtime()

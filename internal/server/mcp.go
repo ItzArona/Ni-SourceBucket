@@ -55,6 +55,11 @@ func (s *Server) mcpRoute(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "invalid origin")
 		return
 	}
+	if len(r.URL.RequestURI()) > 4096 {
+		fail(w, http.StatusRequestURITooLong, "request URI too long")
+		return
+	}
+
 	principal.ip = credentials.IP
 	ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
 	// The sanitized request is request-scoped only. Never capture an actor or
