@@ -145,14 +145,42 @@ export function ImageCropperModal({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // A top-layer dialog remains accessible above the parent project editor.
+  // Keep keyboard focus inside the cropper, including above a parent editor.
   useEffect(() => {
     if (!source) return;
     const dialog = dialogRef.current;
+    if (!dialog) return;
     const previous = document.activeElement as HTMLElement | null;
-    dialog?.showModal();
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const controls = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((control) => control.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      if (
+        event.shiftKey &&
+        (document.activeElement === first || document.activeElement === dialog)
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    dialog.showModal();
+    dialog.addEventListener("keydown", trapFocus);
     return () => {
-      dialog?.close();
+      dialog.removeEventListener("keydown", trapFocus);
+      dialog.close();
       previous?.focus();
     };
   }, [source]);
@@ -374,6 +402,8 @@ export function ImageCropperModal({
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
+        // Portal events otherwise bubble to the parent project editor.
+        event.stopPropagation();
         if (!isBusy) onCancel();
       }}
       onMouseDown={(event) => {
