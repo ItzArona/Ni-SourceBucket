@@ -1,10 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type FormEvent,
-} from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import {
   Link,
   Navigate,
@@ -13,7 +7,6 @@ import {
   Route,
   Routes,
   useLocation,
-  useNavigate,
 } from "react-router-dom";
 import {
   Archive,
@@ -25,7 +18,6 @@ import {
   GitBranch as Github,
   KeyRound,
   Layers,
-  Leaf,
   LogOut,
   Menu,
   Plus,
@@ -37,8 +29,8 @@ import { api, clearCredentials, setCsrfToken } from "./api";
 import { PixelLogo } from "./Logo";
 import { ThemeSwitch } from "./theme";
 import type { SessionStatus } from "./types";
-import { passwordError } from "./security";
-import { CredentialRecovery } from "./components/CredentialRecovery";
+import { AuthPage as AuthScreen } from "./components/AuthPage";
+import { ServerConnection } from "./components/ServerConnection";
 import { safeImageSource } from "./profile";
 import {
   comma,
@@ -47,12 +39,8 @@ import {
   ErrorBox,
   Heading,
   Loading,
-  Notice,
-  Submit,
-  text,
   typeNames,
   useLoad,
-  Field,
 } from "./ui";
 import { ProjectDetail, Projects } from "./pages/Projects";
 import { Publish } from "./pages/Publish";
@@ -253,128 +241,13 @@ function Landing() {
 }
 function AuthPage({ setup = false }: { setup?: boolean }) {
   const { status, refresh } = useSession();
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  if (status.authenticated) return <Navigate to="/app" replace />;
-  if (setup && status.initialized) return <Navigate to="/login" replace />;
-  if (!setup && !status.initialized) return <Navigate to="/setup" replace />;
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const password = String(form.get("password") ?? "");
-    const validation = passwordError(password);
-    if (validation) {
-      setError(new Error(validation));
-      return;
-    }
-    setError(null);
-    setBusy(true);
-    try {
-      if (setup)
-        await api.setup({
-          username: text(form, "username"),
-          password,
-          setup_token: text(form, "setup_token"),
-        });
-      else await api.login({ username: text(form, "username"), password });
-      refresh();
-      navigate("/app", { replace: true });
-    } catch (error) {
-      setError(error);
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
-    <div className="auth-layout">
-      <aside className="auth-aside">
-        <Brand light />
-        <div>
-          <span className="eyebrow">
-            {setup ? "A NEW WORKSHOP" : "WELCOME BACK"}
-          </span>
-          <h1>
-            {setup ? (
-              <>
-                让你的世界，
-                <br />
-                有一处安放。
-              </>
-            ) : (
-              <>
-                好久不见。
-                <br />
-                档案都在这里。
-              </>
-            )}
-          </h1>
-          <p>
-            私有托管，清晰归档。
-            <br />
-            把注意力留给下一次创造。
-          </p>
-        </div>
-        <span className="mono">NI—SOURCEBUCKET / PRIVATE ARCHIVE</span>
-      </aside>
-      <main className="auth-main">
-        <div className="auth-topbar">
-          <Link to="/" className="back-link">
-            ← 返回首页
-          </Link>
-          <ThemeSwitch compact />
-        </div>
-        <div className="auth-form">
-          <span className="eyebrow">
-            {setup ? "01 / INITIALIZE" : "ENTER THE ARCHIVE"}
-          </span>
-          <h2>{setup ? "建立你的档案室" : "登录档案室"}</h2>
-          <p>
-            {setup
-              ? "创建唯一管理员。初始化令牌请从服务端启动日志或配置中获取。"
-              : "使用管理员账号登录。"}
-          </p>
-          {setup && (
-            <Notice>初始化只开放一次。请妥善保管管理员密码与部署密钥。</Notice>
-          )}
-          <form onSubmit={submit} className="form-stack">
-            {setup && (
-              <Field label="初始化令牌" hint="不要将初始化令牌分享给其他人。">
-                <input
-                  name="setup_token"
-                  type="password"
-                  autoComplete="off"
-                  required
-                />
-              </Field>
-            )}
-            <Field label="用户名">
-              <input
-                name="username"
-                autoComplete="username"
-                required
-                maxLength={64}
-              />
-            </Field>
-            <Field label="密码">
-              <input
-                name="password"
-                type="password"
-                autoComplete={setup ? "new-password" : "current-password"}
-                required
-              />
-            </Field>
-            {Boolean(error) && <ErrorBox error={error} />}
-            <Submit busy={busy}>
-              {setup ? "完成初始化" : "安全登录"}
-              <ArrowRight size={17} />
-            </Submit>
-          </form>
-          {!setup && <CredentialRecovery />}
-        </div>
-      </main>
-    </div>
+    <AuthScreen
+      setup={setup}
+      status={status}
+      refresh={refresh}
+      brand={<Brand light />}
+    />
   );
 }
 function Protected() {
@@ -420,13 +293,7 @@ function Shell() {
         >
           <X size={20} />
         </button>
-        <div className="workspace-stamp">
-          <span className="status-dot" />
-          <span>
-            我的私人工坊<small>PRIVATE WORKSPACE</small>
-          </span>
-          <Leaf size={15} />
-        </div>
+        <ServerConnection />
         <span className="nav-label">档案管理</span>
         <nav aria-label="主要导航">
           {navigation.map(({ to, label, icon: Icon, end }) => (
@@ -444,17 +311,6 @@ function Shell() {
             </NavLink>
           ))}
         </nav>
-        <div className="sidebar-note">
-          <PixelLogo size={24} />
-          <p>
-            每一次迭代，
-            <br />
-            都值得好好收存。
-          </p>
-          <Link to="/app/projects">
-            去看看项目 <ArrowUpRight size={13} />
-          </Link>
-        </div>
         <div className="sidebar-bottom">
           <div className="avatar">
             {safeImageSource(status.user?.avatar) ? (
