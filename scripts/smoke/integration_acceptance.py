@@ -106,9 +106,7 @@ def rpc(client, method, params=None, *, key=None, expected=200, request_id=1, he
     outgoing.update(headers or {})
     data, response_headers, status = client.request(
         "POST", "/mcp", message, expected=expected, headers=outgoing, raw=True)
-    cache_control = response_headers.get("Cache-Control", "").lower()
-    assert "public" not in cache_control and "max-age" not in cache_control, "MCP response allows shared caching"
-    assert any(directive in cache_control for directive in ("private", "no-store", "no-cache")), "MCP response lacks a private/revalidation cache policy"
+    assert response_headers.get("Cache-Control") == "private, no-store", "MCP response must be private and non-cacheable"
     assert response_headers.get("CDN-Cache-Control") == "no-store", "MCP response allows CDN caching"
     if status == 202:
         assert data == b"", "Accepted MCP notification has a response body"
