@@ -60,6 +60,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mcpRoute(w, r)
 		return
 	}
+	rejection := newRESTHTTPWriter(w, r)
+	defer rejection.finish()
+	w = rejection
 	if len(r.URL.RequestURI()) > 4096 {
 		fail(w, http.StatusRequestURITooLong, "request URI too long")
 		return
