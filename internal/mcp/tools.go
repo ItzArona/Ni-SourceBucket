@@ -41,6 +41,8 @@ type createProjectInput struct {
 	Type        string   `json:"type"`
 	Icon        string   `json:"icon,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
+	MCVersions  []string `json:"mc_versions,omitempty"`
+	Loaders     []string `json:"loaders,omitempty"`
 }
 
 type updateProjectInput struct {
@@ -52,6 +54,8 @@ type updateProjectInput struct {
 	Type        *string   `json:"type,omitempty"`
 	Icon        *string   `json:"icon,omitempty"`
 	Tags        *[]string `json:"tags,omitempty"`
+	MCVersions  *[]string `json:"mc_versions,omitempty"`
+	Loaders     *[]string `json:"loaders,omitempty"`
 }
 
 type inspectInput struct {
@@ -123,8 +127,9 @@ func registerTools(server *sdk.Server, backend Backend, limit int64) {
 	projectFields := map[string]any{
 		"slug": text(100), "name": text(200), "summary": text(2000), "description": text(64 << 10),
 		"type": typeSchema(), "icon": text(1000000), "tags": listSchema(32, 80),
+		"mc_versions": listSchema(128, 200), "loaders": listSchema(16, 100),
 	}
-	sdk.AddTool(server, tool(CreateProject, "Create a project using only editable metadata fields and normal REST projects:write permissions. No server-managed fields are accepted.", object(projectFields, "name", "type"), false),
+	sdk.AddTool(server, tool(CreateProject, "Create a project using only editable metadata fields and normal REST projects:write permissions. Optional mc_versions and loaders set project compatibility defaults; preserve reviewed version ranges and do not turn uncertain package hints into confirmed compatibility. Explicit release metadata overrides project defaults. No server-managed fields are accepted.", object(projectFields, "name", "type"), false),
 		func(ctx context.Context, _ *sdk.CallToolRequest, in createProjectInput) (*sdk.CallToolResult, Result, error) {
 			return execute(ctx, backend, Operation{Kind: CreateProject, Fields: marshalFields(in)})
 		})
@@ -132,7 +137,7 @@ func registerTools(server *sdk.Server, backend Backend, limit int64) {
 	for key, value := range projectFields {
 		patchFields[key] = value
 	}
-	sdk.AddTool(server, tool(UpdateProject, "Update only supplied editable project metadata; omission preserves existing fields. Requires normal REST projects:write scope.", object(patchFields, "project_id"), false),
+	sdk.AddTool(server, tool(UpdateProject, "Update only supplied editable project metadata, including optional mc_versions and loaders compatibility defaults. Omission preserves existing fields; an explicit empty array clears a default. Explicit release metadata overrides project defaults. Requires normal REST projects:write scope.", object(patchFields, "project_id"), false),
 		func(ctx context.Context, _ *sdk.CallToolRequest, in updateProjectInput) (*sdk.CallToolResult, Result, error) {
 			fields := marshalFields(in)
 			if len(fields) == 0 {
