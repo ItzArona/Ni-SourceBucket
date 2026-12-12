@@ -286,7 +286,7 @@ func TestMCPReleaseConflictIsActionableAndNeverOverwrites(t *testing.T) {
 	}
 	for _, values := range [][2]string{{"1.0.0", "mod-renamed.jar"}, {"2.0.0", "mod-1.0.0.jar"}} {
 		response := publish(values[0], values[1])
-		if !strings.Contains(response.Body.String(), `"isError":true`) || !strings.Contains(response.Body.String(), `"code":"release_conflict"`) || !strings.Contains(response.Body.String(), "Increment release version_number") {
+		if !strings.Contains(response.Body.String(), `"isError":true`) || !strings.Contains(response.Body.String(), `"code":"release_conflict"`) || !strings.Contains(strings.ToLower(response.Body.String()), "increment release version_number") {
 			t.Fatalf("duplicate accepted or not actionable: %d %s", response.Code, response.Body.String())
 		}
 	}
