@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	protocol "ni-sourcebucket/internal/mcp"
 )
@@ -28,6 +29,13 @@ func (s *Server) newMCPHandler() http.Handler {
 // protocol session, cookie, Bearer header, X-API-Key, or query parameter is never
 // an alternative to the one mandatory Apikey header on every HTTP request.
 func (s *Server) mcpRoute(w http.ResponseWriter, r *http.Request) {
+	var limit int64
+	if s.cfg != nil {
+		limit = s.cfg.MaxUploadBytes
+	}
+	body := &mcpHTTPBody{ReadCloser: http.MaxBytesReader(w, r.Body, protocol.JSONLimit(limit)), ctx: r.Context()}
+	r.Body = body
+	w = &mcpHTTPWriter{ResponseWriter: w, body: body}
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("CDN-Cache-Control", "no-store")
 	if s.cfg == nil || !s.cfg.Runtime().MCPEnabled || s.mcp == nil {
@@ -70,6 +78,95 @@ func (s *Server) mcpRoute(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, mcpRequestKey{}, trusted)
 	s.mcp.ServeHTTP(w, r.WithContext(ctx))
 }
+
+// Drain before the final response to avoid Windows TCP resets when a rejected
+// HTTP/1.1 Connection: close request sends its body after its headers.
+const mcpDrainTimeout = 2 * time.Second
+
+type mcpHTTPBody struct {
+	io.ReadCloser
+	ctx  context.Context
+	done bool
+	err  error
+}
+
+func (b *mcpHTTPBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		b.done, b.err = true, err
+		return 0, err
+	}
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.done, b.err = true, err
+	}
+	return n, err
+}
+
+func (b *mcpHTTPBody) drain(w http.ResponseWriter) {
+	if !b.done {
+		controller := http.NewResponseController(w)
+		deadline := time.Now().Add(mcpDrainTimeout)
+		if end, ok := b.ctx.Deadline(); ok && end.Before(deadline) {
+			deadline = end
+		}
+		_ = controller.SetReadDeadline(deadline)
+		cancelled := make(chan struct{})
+		stop := context.AfterFunc(b.ctx, func() {
+			_ = controller.SetReadDeadline(time.Now())
+			close(cancelled)
+		})
+		_, err := io.Copy(io.Discard, b)
+		if !stop() {
+			<-cancelled
+		}
+		if err == nil {
+			_ = controller.SetReadDeadline(time.Time{})
+		}
+	}
+	if b.err != nil && b.err != io.EOF {
+		// A size/framing/deadline failure must not trigger a second automatic
+		// drain by net/http or allow reuse of a partially consumed connection.
+		w.Header().Set("Connection", "close")
+	}
+}
+
+type mcpHTTPWriter struct {
+	http.ResponseWriter
+	body      *mcpHTTPBody
+	committed bool
+}
+
+func (w *mcpHTTPWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *mcpHTTPWriter) WriteHeader(status int) {
+	if w.committed {
+		return
+	}
+	if status >= 200 {
+		w.body.drain(w.ResponseWriter)
+		w.committed = true
+	}
+	// Enforce privacy when committing, after any SDK cache-header changes.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("CDN-Cache-Control", "no-store")
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *mcpHTTPWriter) Write(p []byte) (int, error) {
+	if !w.committed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *mcpHTTPWriter) FlushError() error {
+	if !w.committed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *mcpHTTPWriter) Flush() { _ = w.FlushError() }
 
 type mcpBackend struct {
 	server *Server
