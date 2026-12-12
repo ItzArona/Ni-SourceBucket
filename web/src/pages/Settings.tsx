@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
 import { GitBranch as Github, Lock, Settings, ShieldCheck } from "lucide-react";
 import { api } from "../api";
+import { AdminProfileSettings } from "../components/AdminProfileSettings";
+import { McpSettingsForm } from "../components/McpSettingsForm";
 import type { GitHubSettings, RuntimeSettings } from "../types";
 import {
   backendNames,
@@ -86,6 +88,14 @@ export function SettingsPage() {
         description="管理工坊基础地址、默认存储后端与 GitHub 存储连接。"
       />
       <nav className="settings-tabs" aria-label="设置分类">
+        <NavLink to="/app/settings/profile">
+          <ShieldCheck size={15} />
+          管理员资料
+        </NavLink>
+        <NavLink to="/app/settings/mcp">
+          <Settings size={15} />
+          MCP 接入
+        </NavLink>
         <NavLink to="/app/settings" end>
           <Settings size={15} />
           基础设置
@@ -97,6 +107,8 @@ export function SettingsPage() {
       </nav>
       <Routes>
         <Route index element={<RuntimeForm />} />
+        <Route path="profile" element={<AdminProfileSettings />} />
+        <Route path="mcp" element={<McpSettingsForm />} />
         <Route path="github" element={<GithubForm />} />
         <Route
           path="*"
@@ -127,7 +139,12 @@ function RuntimeForm() {
     setError(null);
     setSaved(false);
     try {
-      await api.saveRuntime(body);
+      const latest = await api.runtime();
+      await api.saveRuntime({
+        ...latest,
+        public_url: body.public_url,
+        default_storage: body.default_storage,
+      });
       setSaved(true);
     } catch (error) {
       setError(error);
@@ -151,7 +168,6 @@ function RuntimeForm() {
   }));
   return (
     <>
-      {/* [INTEGRATION] Render <AdminProfileSettings /> here after merging frontend-features */}
       <div className="settings-layout">
         <div className="settings-description">
           <h3>工坊基础配置</h3>

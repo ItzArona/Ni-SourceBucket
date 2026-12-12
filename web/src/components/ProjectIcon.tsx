@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Box, Database, Layers, Palette, Sparkles } from "lucide-react";
 import "../features.css";
+import { safeImageSource } from "../profile";
 
 export function ProjectTypeIcon({
   type,
@@ -46,15 +47,18 @@ export function ProjectIcon({
     setFailed(false);
   }, [icon]);
 
-  const showImage = Boolean(icon && !failed);
+  const image = safeImageSource(icon);
+  const showImage = Boolean(image && !failed);
 
   return (
     <span
-      className={`project-glyph ${type} ${showImage ? "has-icon" : ""} ${className}`.trim()}
+      className={`project-glyph ${type} ${
+        showImage ? "has-icon" : ""
+      } ${className}`.trim()}
     >
       {showImage ? (
         <img
-          src={icon!}
+          src={image}
           alt={name ? `${name} 图标` : "项目图标"}
           className="project-glyph-img"
           loading="lazy"

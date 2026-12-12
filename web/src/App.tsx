@@ -39,6 +39,8 @@ import { PixelLogo } from "./Logo";
 import { ThemeSwitch } from "./theme";
 import type { SessionStatus } from "./types";
 import { passwordError } from "./security";
+import { CredentialRecovery } from "./components/CredentialRecovery";
+import { safeImageSource } from "./profile";
 import {
   comma,
   date,
@@ -383,25 +385,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
               </button>
               {showRecovery && (
                 <div className="auth-recovery-panel">
-                  <p>
-                    如果忘记当前管理员账号或密码，可在服务端 <code>.env</code>{" "}
-                    配置文件中预设管理员凭据，重启服务后将自动覆盖当前管理员账号与密码（并立即失效旧会话）：
-                  </p>
-                  <pre className="recovery-code">{`NSB_INIT_ADMIN_USER=新的管理员用户名\nNSB_INIT_ADMIN_PASS=新的强密码（至少 12 位）`}</pre>
-                  <ol className="auth-recovery-steps">
-                    <li>
-                      在服务端 <code>.env</code>（或进程环境变量）中同时填写{" "}
-                      <code>NSB_INIT_ADMIN_USER</code> 与{" "}
-                      <code>NSB_INIT_ADMIN_PASS</code>。
-                    </li>
-                    <li>
-                      重启 Ni-SourceBucket 服务，新凭据将覆盖原管理员账户。
-                    </li>
-                    <li>
-                      使用新账号密码登录成功后，请及时删除 <code>.env</code>{" "}
-                      中的明文凭据以保障安全。
-                    </li>
-                  </ol>
+                  <CredentialRecovery />
                 </div>
               )}
             </div>
@@ -491,10 +475,10 @@ function Shell() {
         </div>
         <div className="sidebar-bottom">
           <div className="avatar">
-            {status.user?.avatar || status.user?.avatar_url ? (
+            {safeImageSource(status.user?.avatar) ? (
               <img
                 className="sidebar-avatar-img"
-                src={status.user.avatar || status.user.avatar_url}
+                src={safeImageSource(status.user?.avatar)}
                 alt=""
               />
             ) : (

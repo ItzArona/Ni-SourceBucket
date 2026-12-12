@@ -36,6 +36,10 @@ export interface Project {
   type: ProjectType;
   icon: string;
   tags: string[] | null;
+  mc_versions: string[] | null;
+  loaders: string[] | null;
+  aggregate_mc_versions?: string[] | null;
+  aggregate_loaders?: string[] | null;
   created_at: number;
   updated_at: number;
   version_count: number;
@@ -117,7 +121,8 @@ export interface Dashboard {
 export interface RuntimeSettings {
   public_url: string;
   default_storage: StorageBackend;
-  trusted_proxies?: string[] | null;
+  trusted_proxies: string[] | null;
+  mcp_enabled: boolean;
 }
 export interface GitHubSettings {
   auth_mode: "none" | "pat" | "app";
@@ -143,7 +148,15 @@ export interface UploadResult {
 }
 export type ProjectInput = Pick<
   Project,
-  "name" | "slug" | "summary" | "description" | "type" | "tags"
+  | "name"
+  | "slug"
+  | "summary"
+  | "description"
+  | "type"
+  | "tags"
+  | "icon"
+  | "mc_versions"
+  | "loaders"
 >;
 export interface TokenInput {
   name: string;

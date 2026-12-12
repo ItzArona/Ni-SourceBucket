@@ -79,15 +79,22 @@ export function ImageCropperModal({
   onConfirm,
 }: ImageCropperModalProps) {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{
+    w: number;
+    h: number;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cropSize, setCropSize] = useState<number>(() => getCropSize());
 
   const [zoom, setZoom] = useState(1);
-  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [offset, setOffset] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
   const [dragging, setDragging] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -111,7 +118,17 @@ export function ImageCropperModal({
       return;
     }
     if (typeof source === "string") {
+      if (!/^data:image\/(?:png|jpeg|webp);base64,/.test(source)) {
+        setImageUrl(null);
+        setLoadError("仅支持内嵌 PNG、JPEG 或 WebP 图片。");
+        return;
+      }
       setImageUrl(source);
+      return;
+    }
+    if (source.size > 10 * 1024 * 1024) {
+      setImageUrl(null);
+      setLoadError("原图超过 10 MiB，请先缩小图片。");
       return;
     }
     const url = URL.createObjectURL(source);
@@ -128,18 +145,17 @@ export function ImageCropperModal({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Escape to close
+  // A top-layer dialog remains accessible above the parent project editor.
   useEffect(() => {
     if (!source) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy && !exporting) {
-        event.preventDefault();
-        onCancel();
-      }
+    const dialog = dialogRef.current;
+    const previous = document.activeElement as HTMLElement | null;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      previous?.focus();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [source, busy, exporting, onCancel]);
+  }, [source]);
 
   const baseScale = naturalSize
     ? Math.max(cropSize / naturalSize.w, cropSize / naturalSize.h)
@@ -162,11 +178,17 @@ export function ImageCropperModal({
 
   const applyZoom = useCallback(
     (nextZoomRaw: number) => {
-      const nextZoom = clamp(Math.round(nextZoomRaw * 100) / 100, MIN_ZOOM, MAX_ZOOM);
+      const nextZoom = clamp(
+        Math.round(nextZoomRaw * 100) / 100,
+        MIN_ZOOM,
+        MAX_ZOOM
+      );
       setZoom((prevZoom) => {
         if (prevZoom === nextZoom) return prevZoom;
         const ratio = nextZoom / prevZoom;
-        setOffset((prev) => clampOffset(prev.x * ratio, prev.y * ratio, nextZoom));
+        setOffset((prev) =>
+          clampOffset(prev.x * ratio, prev.y * ratio, nextZoom)
+        );
         return nextZoom;
       });
     },
@@ -230,14 +252,18 @@ export function ImageCropperModal({
     [applyZoom]
   );
 
-  const handleSliderPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleSliderPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ) => {
     if (!naturalSize || busy || exporting) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     sliderDragRef.current = event.pointerId;
     updateZoomFromClientX(event.clientX);
   };
 
-  const handleSliderPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleSliderPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>
+  ) => {
     if (sliderDragRef.current !== event.pointerId) return;
     updateZoomFromClientX(event.clientX);
   };
@@ -295,7 +321,11 @@ export function ImageCropperModal({
 
       const sx = clamp(cropLeftDisp / scale, 0, naturalSize.w);
       const sy = clamp(cropTopDisp / scale, 0, naturalSize.h);
-      const sSize = Math.min(cropSize / scale, naturalSize.w - sx, naturalSize.h - sy);
+      const sSize = Math.min(
+        cropSize / scale,
+        naturalSize.w - sx,
+        naturalSize.h - sy
+      );
 
       ctx.clearRect(0, 0, outputSize, outputSize);
       ctx.imageSmoothingEnabled = true;
@@ -320,7 +350,9 @@ export function ImageCropperModal({
 
       await onConfirm({ file, blob, dataUrl });
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "裁剪图片时发生错误。");
+      setLoadError(
+        error instanceof Error ? error.message : "裁剪图片时发生错误。"
+      );
     } finally {
       setExporting(false);
     }
@@ -335,11 +367,15 @@ export function ImageCropperModal({
   const displayHeight = naturalSize ? naturalSize.h * baseScale : 0;
 
   return createPortal(
-    <div
+    <dialog
+      ref={dialogRef}
       className="cropper-backdrop"
-      role="dialog"
       aria-modal="true"
       aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!isBusy) onCancel();
+      }}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !isBusy) {
           onCancel();
@@ -392,7 +428,19 @@ export function ImageCropperModal({
               }
               onLoad={(event) => {
                 const target = event.currentTarget;
-                if (target.naturalWidth > 0 && target.naturalHeight > 0) {
+                if (
+                  target.naturalWidth > 8192 ||
+                  target.naturalHeight > 8192 ||
+                  target.naturalWidth * target.naturalHeight > 32000000
+                ) {
+                  setNaturalSize(null);
+                  setLoadError(
+                    "图片尺寸过大（单边最多 8192 像素、总计 3200 万像素），请先缩小图片。"
+                  );
+                } else if (
+                  target.naturalWidth > 0 &&
+                  target.naturalHeight > 0
+                ) {
                   setNaturalSize({
                     w: target.naturalWidth,
                     h: target.naturalHeight,
@@ -403,7 +451,9 @@ export function ImageCropperModal({
                 }
               }}
               onError={() => {
-                setLoadError("图片加载失败，请选择 PNG、JPEG 或 WebP 格式的图片。");
+                setLoadError(
+                  "图片加载失败，请选择 PNG、JPEG 或 WebP 格式的图片。"
+                );
               }}
             />
           )}
@@ -479,7 +529,11 @@ export function ImageCropperModal({
               type="button"
               className="cropper-zoom-btn"
               onClick={handleReset}
-              disabled={!naturalSize || isBusy || (zoom === 1 && offset.x === 0 && offset.y === 0)}
+              disabled={
+                !naturalSize ||
+                isBusy ||
+                (zoom === 1 && offset.x === 0 && offset.y === 0)
+              }
               aria-label="重置位置与缩放"
               title="重置"
             >
@@ -488,7 +542,9 @@ export function ImageCropperModal({
           </div>
 
           <div className="cropper-zoom-meta">
-            <span>输出 1:1 方形 · {outputSize}×{outputSize}px</span>
+            <span>
+              输出 1:1 方形 · {outputSize}×{outputSize}px
+            </span>
             <span className="cropper-zoom-value">{zoomPercent}%</span>
           </div>
         </div>
@@ -528,7 +584,7 @@ export function ImageCropperModal({
           </button>
         </div>
       </div>
-    </div>,
+    </dialog>,
     document.body
   );
 }
