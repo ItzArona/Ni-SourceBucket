@@ -14,20 +14,26 @@ import (
 )
 
 var (
-	ErrInvalidPeer = errors.New("invalid remote address")
+	ErrTunnelRequired = errors.New("trusted Cloudflare ingress required")
+	ErrAccessDenied   = errors.New("Cloudflare Access denied")
+	ErrInvalidPeer    = errors.New("invalid remote address")
 )
 
-// RequestIdentity contains peer-derived client IP and proxy/scheme metadata.
+// RequestIdentity contains peer-derived IP/scheme metadata and verified Access claims.
 type RequestIdentity struct {
 	ClientIP      string `json:"client_ip"`
 	PeerIP        string `json:"peer_ip"`
 	TrustedProxy  bool   `json:"trusted_proxy"`
 	ViaCloudflare bool   `json:"via_cloudflare"`
 	Proto         string `json:"proto"`
+	Email         string `json:"email,omitempty"`
+	Subject       string `json:"subject,omitempty"`
 }
 
 type boundaryState struct {
-	proxies []netip.Prefix
+	proxies       []netip.Prefix
+	requireTunnel bool
+	access        *accessVerifier
 }
 
 // Boundary is safe for concurrent requests and runtime updates. Trusted proxies
@@ -46,7 +52,7 @@ func NewBoundary(runtime config.Runtime) (*Boundary, error) {
 }
 
 // Update validates before replacing the snapshot; a rejected update changes
-// nothing. Only the proxy trust boundary fields are consumed.
+// nothing. Only the ingress and Access boundary fields are consumed.
 func (b *Boundary) Update(runtime config.Runtime) error {
 	prefixes := make([]netip.Prefix, 0, len(runtime.TrustedProxies))
 	for _, raw := range runtime.TrustedProxies {
@@ -62,10 +68,27 @@ func (b *Boundary) Update(runtime config.Runtime) error {
 		}
 		prefixes = append(prefixes, prefix.Masked())
 	}
+	issuer, err := validateAccessSettings(runtime)
+	if err != nil {
+		return err
+	}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.state = boundaryState{proxies: prefixes}
+	next := boundaryState{proxies: prefixes, requireTunnel: runtime.CFRequireTunnel}
+	if issuer != "" {
+		var cache *jwksCache
+		if b.state.access != nil && b.state.access.issuer == issuer {
+			cache = b.state.access.cache
+		} else {
+			cache = newJWKSCache(issuer)
+		}
+		next.access = &accessVerifier{
+			issuer: issuer, audience: runtime.CFAccessAudience,
+			requireEmail: runtime.CFAccessRequireMail, cache: cache,
+		}
+	}
+	b.state = next
 	return nil
 }
 
@@ -206,9 +229,29 @@ func (b *Boundary) ClientIP(r *http.Request) string {
 	return id.ClientIP
 }
 
-// Check resolves the peer-derived client IP and proxy scheme metadata.
+// Check enforces optional ingress and Access policies, not application auth.
+// Headers cannot prove a proxy process: also restrict the origin with network ACLs.
 func (b *Boundary) Check(r *http.Request) (RequestIdentity, error) {
-	return resolveIdentity(r, b.snapshot())
+	state := b.snapshot()
+	id, err := resolveIdentity(r, state)
+	if err != nil {
+		return id, err
+	}
+	if state.requireTunnel && (!id.TrustedProxy || !id.ViaCloudflare) {
+		return id, ErrTunnelRequired
+	}
+	if state.access != nil {
+		values := r.Header.Values("Cf-Access-Jwt-Assertion")
+		if len(values) != 1 || values[0] == "" {
+			return id, ErrAccessDenied
+		}
+		claims, err := state.access.verify(r.Context(), values[0])
+		if err != nil {
+			return id, fmt.Errorf("%w: %v", ErrAccessDenied, err)
+		}
+		id.Email, id.Subject = claims.Email, claims.Subject
+	}
+	return id, nil
 }
 
 type identityContextKey struct{}
@@ -252,10 +295,19 @@ func (b *Boundary) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := b.Check(r)
 		if err != nil {
+			status, message := http.StatusForbidden, ErrInvalidPeer.Error()
+			switch {
+			case errors.Is(err, ErrTunnelRequired):
+				message = ErrTunnelRequired.Error()
+			case errors.Is(err, ErrAccessDenied):
+				status, message = http.StatusUnauthorized, ErrAccessDenied.Error()
+			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": ErrInvalidPeer.Error()})
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("CDN-Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityContextKey{}, id)))

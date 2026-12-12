@@ -151,9 +151,42 @@ func (s *Server) managementRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveRuntime(w http.ResponseWriter, r *http.Request) {
-	var input config.Runtime
-	if !decodeJSON(w, r, &input) {
+	var update struct {
+		config.Runtime
+		CFRequireTunnel     *bool   `json:"cf_require_tunnel"`
+		CFAccessRequireMail *bool   `json:"cf_access_require_email"`
+		CFAccessTeamDomain  *string `json:"cf_access_team_domain"`
+		CFAccessAudience    *string `json:"cf_access_audience"`
+	}
+	if !decodeJSON(w, r, &update) {
 		return
+	}
+	m := s.management
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, err := m.settings.Runtime(r.Context())
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	input := update.Runtime
+	// Older clients know only the basic snapshot. Omission must not disable
+	// existing ingress or JWT policies; explicit false/empty values can do so.
+	input.CFRequireTunnel = current.CFRequireTunnel
+	input.CFAccessRequireMail = current.CFAccessRequireMail
+	input.CFAccessTeamDomain = current.CFAccessTeamDomain
+	input.CFAccessAudience = current.CFAccessAudience
+	if update.CFRequireTunnel != nil {
+		input.CFRequireTunnel = *update.CFRequireTunnel
+	}
+	if update.CFAccessRequireMail != nil {
+		input.CFAccessRequireMail = *update.CFAccessRequireMail
+	}
+	if update.CFAccessTeamDomain != nil {
+		input.CFAccessTeamDomain = *update.CFAccessTeamDomain
+	}
+	if update.CFAccessAudience != nil {
+		input.CFAccessAudience = *update.CFAccessAudience
 	}
 	if config.ValidateRuntime(input) != nil {
 		fail(w, 400, "invalid runtime configuration")
@@ -163,9 +196,6 @@ func (s *Server) saveRuntime(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid boundary configuration")
 		return
 	}
-	m := s.management
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.settings.SaveRuntime(r.Context(), input); err != nil {
 		respondError(w, err)
 		return
