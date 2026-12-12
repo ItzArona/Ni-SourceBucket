@@ -25,6 +25,10 @@ import (
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,99}$`)
 
+// Project JSON includes a base64-encoded image up to the existing 2 MiB media
+// limit plus bounded metadata. Other JSON endpoints keep the 1 MiB default.
+const projectJSONBodyLimit = int64(3 << 20)
+
 type projectInput struct {
 	Slug        string   `json:"slug"`
 	Name        string   `json:"name"`
@@ -177,7 +181,7 @@ func (s *Server) projectsRoute(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	var input projectInput
-	if !decodeJSON(w, r, &input) {
+	if !decodeJSONLimit(w, r, &input, projectJSONBodyLimit) {
 		return
 	}
 	id, err := newID()
@@ -252,7 +256,7 @@ func (patch projectPatch) apply(project domain.Project) (domain.Project, error) 
 
 func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string) {
 	var patch projectPatch
-	if !decodeJSON(w, r, &patch) {
+	if !decodeJSONLimit(w, r, &patch, projectJSONBodyLimit) {
 		return
 	}
 	var project domain.Project
