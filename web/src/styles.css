@@ -292,7 +292,6 @@ button,
 .nav-label,
 .nav-item,
 .workspace-stamp,
-.sidebar-note,
 .sidebar-bottom,
 .topbar,
 .breadcrumbs,
@@ -581,7 +580,7 @@ a:focus-visible {
 }
 .notice {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   align-self: start;
   gap: 10px;
   min-width: 0;
@@ -603,9 +602,9 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: center;
   flex: 0 0 18px;
-  height: 21px;
-  margin-top: 0;
+  height: 18px;
   color: inherit;
   opacity: 0.8;
 }
@@ -985,8 +984,11 @@ input[type="radio"]:active {
 }
 .back-link {
   font-size: 12px;
+  line-height: 1.5;
   color: var(--muted);
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   margin-bottom: 20px;
 }
 .back-link:hover {
@@ -1362,21 +1364,88 @@ input[type="radio"]:active {
   color: var(--accent-fg);
 }
 .auth-form {
+  min-width: 0;
   max-width: 390px;
   width: 100%;
   margin: 0 auto;
 }
-.auth-form > h2 {
+.auth-scene-shell:focus {
+  outline: none;
+}
+.auth-scene {
+  min-width: 0;
+}
+.auth-scene > h2 {
   font-size: 27px;
   margin: 12px 0;
 }
-.auth-form > p {
+.auth-scene > p {
   font-size: 12px;
   margin-bottom: 25px;
 }
-.auth-form > form > .button {
+.auth-scene > form > .button {
   width: 100%;
   margin-top: 8px;
+}
+.auth-error > .notice {
+  margin: 0;
+}
+.auth-recovery {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.auth-recovery-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+.auth-recovery-trigger:hover:not(:disabled) {
+  color: var(--ink);
+}
+.auth-recovery-back {
+  display: flex;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  margin-bottom: 22px;
+}
+.auth-scene.is-entering {
+  animation: auth-scene-in var(--duration-panel) var(--ease-out) both;
+}
+.auth-scene.is-leaving {
+  pointer-events: none;
+  animation: auth-scene-out var(--duration-fast) var(--ease-in-out) both;
+}
+@keyframes auth-scene-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes auth-scene-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
 }
 /* Quiet, geometric monochrome workspace; crisp 1px borders define structure. */
 .app-shell {
@@ -1413,26 +1482,26 @@ input[type="radio"]:active {
 .workspace-stamp {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 17px 11px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 11px;
   margin-bottom: 24px;
-}
-.workspace-stamp > span:nth-child(2) {
+  color: var(--muted);
   font-size: 12px;
-  flex: 1;
+  line-height: 1.5;
+  white-space: nowrap;
 }
-.workspace-stamp small {
-  display: block;
-  font-family: var(--mono);
-  font-size: 8px;
-  letter-spacing: 1px;
-  margin-top: 4px;
-  color: var(--muted);
+.workspace-stamp > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.workspace-stamp svg {
-  color: var(--muted);
+.workspace-connection[data-state="offline"] {
+  color: var(--danger-fg);
+}
+.workspace-connection > .status-dot {
+  background: currentColor;
 }
 .nav-label {
   font-size: 10px;
@@ -1473,33 +1542,11 @@ input[type="radio"]:active {
 .active .nav-chevron {
   opacity: 1;
 }
-.sidebar-note {
-  margin: auto 11px 32px;
-  border-top: 1px solid var(--line);
-  padding-top: 24px;
-  color: var(--muted);
-}
-.sidebar-note p {
-  font-family: var(--serif);
-  font-size: 17px;
-  line-height: 1.7;
-  margin: 10px 0;
-  color: var(--ink-secondary);
-}
-.sidebar-note a {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10px;
-  color: var(--muted);
-}
-.sidebar-note a:hover {
-  color: var(--ink);
-}
 .sidebar-bottom {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-top: auto;
   border-top: 1px solid var(--line);
   padding: 17px 4px;
 }
@@ -2471,9 +2518,9 @@ input[type="radio"]:active {
 }
 .credential-recovery {
   margin-top: 22px;
+  line-height: 1.75;
 }
-.recovery-intro,
-.recovery-footnote {
+.recovery-intro {
   margin: 0;
   font-size: 12px;
   color: var(--muted);
@@ -2502,6 +2549,8 @@ input[type="radio"]:active {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
 }
 .recovery-steps p {
   margin: 4px 0 0;
@@ -2527,10 +2576,6 @@ input[type="radio"]:active {
   font-size: 11px;
   color: var(--subtle);
 }
-.recovery-footnote {
-  padding-top: 12px;
-  border-top: 1px solid var(--line-subtle);
-}
 .skeleton {
   display: block;
   border-radius: var(--radius-sm);
@@ -2551,8 +2596,7 @@ input[type="radio"]:active {
     background-position: -200% 0;
   }
 }
-.main-content > .page-heading,
-.auth-form {
+.main-content > .page-heading {
   animation: notice-in var(--duration-panel) var(--ease-out) both;
 }
 .sidebar-avatar-img,
@@ -3217,7 +3261,7 @@ input[type="radio"]:active {
   .auth-form {
     max-width: 430px;
   }
-  .auth-form > h2 {
+  .auth-scene > h2 {
     font-size: 25px;
   }
   .landing {
