@@ -38,6 +38,7 @@ type Config struct {
 	ResetAdminPass          string
 	TrustedProxies          []string
 	DefaultStorage          string
+	MCPEnabled              bool
 	GitHubAuthMode          string
 	GitHubToken             string
 	GitHubRepo              string
@@ -51,6 +52,7 @@ type Runtime struct {
 	PublicURL      string   `json:"public_url"`
 	TrustedProxies []string `json:"trusted_proxies"`
 	DefaultStorage string   `json:"default_storage"`
+	MCPEnabled     bool     `json:"mcp_enabled"`
 }
 
 func Load(envPath string) (*Config, error) {
@@ -84,8 +86,8 @@ func Load(envPath string) (*Config, error) {
 	cfg := &Config{
 		EnvFilePath: envPath, Host: value("NSB_HOST", "127.0.0.1"), Port: port,
 		DataDir: dataDir, DBPath: value("NSB_DB_PATH", filepath.Join(dataDir, "sourcebucket.db")),
-		StorageDir:     value("NSB_STORAGE_DIR", filepath.Join(dataDir, "blobs")),
-		InitAdminUser:  strings.TrimSpace(get("NSB_INIT_ADMIN_USER", "")), InitAdminPass: get("NSB_INIT_ADMIN_PASS", ""),
+		StorageDir:    value("NSB_STORAGE_DIR", filepath.Join(dataDir, "blobs")),
+		InitAdminUser: strings.TrimSpace(get("NSB_INIT_ADMIN_USER", "")), InitAdminPass: get("NSB_INIT_ADMIN_PASS", ""),
 		ResetAdminUser: strings.TrimSpace(get("NSB_RESET_ADMIN_USER", "")), ResetAdminPass: get("NSB_RESET_ADMIN_PASS", ""),
 		GitHubAuthMode: value("NSB_GITHUB_AUTH_MODE", "none"), GitHubToken: get("NSB_GITHUB_TOKEN", ""),
 		GitHubRepo: get("NSB_GITHUB_REPO", ""), GitHubBranch: value("NSB_GITHUB_BRANCH", "main"),
@@ -304,7 +306,7 @@ func WriteDotEnvUpdates(path string, updates map[string]string) error {
 func (c *Config) Runtime() Runtime {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return Runtime{PublicURL: c.PublicURL, TrustedProxies: append([]string{}, c.TrustedProxies...), DefaultStorage: c.DefaultStorage}
+	return Runtime{PublicURL: c.PublicURL, TrustedProxies: append([]string{}, c.TrustedProxies...), DefaultStorage: c.DefaultStorage, MCPEnabled: c.MCPEnabled}
 }
 
 func (c *Config) ApplyRuntime(r Runtime) {
@@ -313,6 +315,7 @@ func (c *Config) ApplyRuntime(r Runtime) {
 	c.PublicURL = strings.TrimRight(r.PublicURL, "/")
 	c.TrustedProxies = append([]string{}, r.TrustedProxies...)
 	c.DefaultStorage = r.DefaultStorage
+	c.MCPEnabled = r.MCPEnabled
 }
 
 func (c *Config) ExportSafeEnvMap(includeSecrets bool) map[string]string {
