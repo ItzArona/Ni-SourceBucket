@@ -81,3 +81,60 @@ describe("same-origin API boundary", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("translated API failures", () => {
+  it.each([
+    ["invalid credentials", 401, "身份信息无效"],
+    ["forbidden", 403, "没有访问权限"],
+    ["rate limit exceeded", 429, "请求过于频繁"],
+    ["security unavailable", 503, "认证服务不可用"],
+    ["internal server error", 500, "服务器内部错误"],
+    ["upstream database unavailable", 500, "upstream database unavailable"],
+  ])("keeps HTTP %i semantics for %s", async (error, status, message) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ error }, status))
+    );
+    await expect(
+      request("/auth/login", { method: "POST", body: "{}" })
+    ).rejects.toMatchObject({
+      status,
+      message,
+    });
+  });
+
+  it.each([
+    [401, "身份信息无效"],
+    [403, "没有访问权限"],
+    [429, "请求过于频繁"],
+    [502, "请求失败（HTTP 502）"],
+  ])(
+    "uses a concise HTTP %i fallback for a missing message",
+    async (status, message) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(response({ error: null }, status))
+      );
+      await expect(request("/auth/login")).rejects.toMatchObject({
+        status,
+        message,
+      });
+    }
+  );
+
+  it("keeps network errors concise and propagates cancellations", async () => {
+    const abort = new DOMException("canceled", "AbortError");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("network failure"))
+        .mockRejectedValueOnce(abort)
+    );
+    await expect(request("/auth/login")).rejects.toMatchObject({
+      message: "无法连接服务器",
+      status: 0,
+    });
+    await expect(request("/auth/login")).rejects.toBe(abort);
+  });
+});

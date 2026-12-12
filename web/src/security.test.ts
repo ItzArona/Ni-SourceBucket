@@ -29,6 +29,10 @@ describe("confirmed security contracts", () => {
     expect(passwordError(password) === null).toBe(valid);
   });
 
+  it("reports the byte-length error without trailing punctuation", () => {
+    expect(passwordError("short")).toBe("密码长度需在 12 到 72 字节之间");
+  });
+
   it("offers exactly the confirmed actions", () => {
     expect(tokenActions.map(([value]) => value)).toEqual([
       "projects:read",
