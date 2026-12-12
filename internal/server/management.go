@@ -48,7 +48,7 @@ func (s *Server) managementRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	m := s.management
 	switch r.URL.Path {
-	case "/api/v1/settings/runtime", "/api/v1/settings/cloudflared":
+	case "/api/v1/settings/runtime":
 		switch r.Method {
 		case http.MethodGet:
 			value, err := m.settings.Runtime(r.Context())
@@ -145,46 +145,48 @@ func (s *Server) managementRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		success(w, 201, info)
-	case "/api/v1/diagnostics/cloudflared":
-		if !method(w, r, http.MethodGet) {
-			return
-		}
-		if m.boundary == nil || s.cfg == nil {
-			fail(w, 503, "Cloudflare boundary unavailable")
-			return
-		}
-		value, err := m.boundary.Diagnose(r.Context(), s.cfg.Port)
-		if err != nil && r.Context().Err() != nil {
-			respondError(w, r.Context().Err())
-			return
-		}
-		checks := []map[string]string{}
-		status, originStatus := "ok", "ok"
-		message := "Origin health endpoint is reachable"
-		if !value.Origin.OK {
-			status, originStatus, message = "warning", "warning", value.Origin.Error
-			if value.Origin.StatusCode == 401 || value.Origin.StatusCode == 403 {
-				message = "Origin is running; local health request was rejected by the configured Cloudflare boundary, not a tunnel startup failure"
-			}
-		}
-		checks = append(checks, map[string]string{"name": "origin", "status": originStatus, "message": message})
-		if value.AccessJWKS != nil {
-			jwksStatus, message := "ok", "Access JWKS is reachable"
-			if !value.AccessJWKS.OK {
-				status, jwksStatus, message = "warning", "warning", value.AccessJWKS.Error
-			}
-			checks = append(checks, map[string]string{"name": "access_jwks", "status": jwksStatus, "message": message})
-		}
-		success(w, 200, map[string]any{"status": status, "checks": checks})
 	default:
 		fail(w, 404, "not found")
 	}
 }
 
 func (s *Server) saveRuntime(w http.ResponseWriter, r *http.Request) {
-	var input config.Runtime
-	if !decodeJSON(w, r, &input) {
+	var update struct {
+		config.Runtime
+		CFRequireTunnel     *bool   `json:"cf_require_tunnel"`
+		CFAccessRequireMail *bool   `json:"cf_access_require_email"`
+		CFAccessTeamDomain  *string `json:"cf_access_team_domain"`
+		CFAccessAudience    *string `json:"cf_access_audience"`
+	}
+	if !decodeJSON(w, r, &update) {
 		return
+	}
+	m := s.management
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, err := m.settings.Runtime(r.Context())
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	input := update.Runtime
+	// Older clients know only the basic snapshot. Omission must not disable
+	// existing ingress or JWT policies; explicit false/empty values can do so.
+	input.CFRequireTunnel = current.CFRequireTunnel
+	input.CFAccessRequireMail = current.CFAccessRequireMail
+	input.CFAccessTeamDomain = current.CFAccessTeamDomain
+	input.CFAccessAudience = current.CFAccessAudience
+	if update.CFRequireTunnel != nil {
+		input.CFRequireTunnel = *update.CFRequireTunnel
+	}
+	if update.CFAccessRequireMail != nil {
+		input.CFAccessRequireMail = *update.CFAccessRequireMail
+	}
+	if update.CFAccessTeamDomain != nil {
+		input.CFAccessTeamDomain = *update.CFAccessTeamDomain
+	}
+	if update.CFAccessAudience != nil {
+		input.CFAccessAudience = *update.CFAccessAudience
 	}
 	if config.ValidateRuntime(input) != nil {
 		fail(w, 400, "invalid runtime configuration")
@@ -194,9 +196,6 @@ func (s *Server) saveRuntime(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid boundary configuration")
 		return
 	}
-	m := s.management
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.settings.SaveRuntime(r.Context(), input); err != nil {
 		respondError(w, err)
 		return
@@ -277,7 +276,6 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request) {
 func safeGitHub(value domain.GitHubConfig) map[string]any {
 	return map[string]any{"auth_mode": value.AuthMode, "repo": value.Repo, "branch": value.Branch, "app_id": value.AppID, "installation_id": value.InstallationID, "token_configured": value.Token != "", "private_key_configured": value.PrivateKey != ""}
 }
-
-func managementPath(path string) bool {
-	return strings.HasPrefix(path, "/api/v1/settings/") || strings.HasPrefix(path, "/api/v1/diagnostics/")
+func managementPath(path string) bool {
+	return strings.HasPrefix(path, "/api/v1/settings/")
 }

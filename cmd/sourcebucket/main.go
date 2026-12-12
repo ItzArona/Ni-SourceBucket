@@ -139,6 +139,9 @@ func newApplication(ctx context.Context, cfg *config.Config, ui http.Handler) (_
 
 func (a *application) announce(logger *log.Logger, address string) {
 	logger.Printf("listening on %s", address)
+	if a.security != nil && a.security.AdminRecovered() {
+		logger.Print("WARNING: admin credentials were reset from NSB_RESET_ADMIN_*; clear those variables from .env and restart")
+	}
 	if !a.setupRequired {
 		return
 	}
@@ -156,7 +159,7 @@ func routeHandler(api, ui http.Handler) http.Handler {
 		first, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		lower := strings.ToLower(first)
 		switch lower {
-		case "api", "healthz", "bootstrap":
+		case "api", "healthz", "bootstrap", "mcp":
 			if first != lower || (lower != "api" && r.URL.Path != "/"+lower) {
 				http.NotFound(w, r)
 				return

@@ -3,7 +3,9 @@ package web
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -108,7 +110,9 @@ func (h *assetHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	w.Header().Set("CDN-Cache-Control", "no-store")
+	w.Header().Set("Vary", "Accept, Sec-Fetch-Dest, Sec-Fetch-Mode")
 	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(h.index))
 }
 
@@ -117,14 +121,10 @@ func (h *assetHandler) serveUnavailable(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *assetHandler) serveAsset(w http.ResponseWriter, r *http.Request, name string, file fs.File) {
-	reader, ok := file.(io.ReadSeeker)
-	if !ok {
-		data, err := io.ReadAll(file)
-		if err != nil {
-			writeError(w, r, http.StatusInternalServerError, "Cannot read embedded resource.")
-			return
-		}
-		reader = bytes.NewReader(data)
+	data, err := io.ReadAll(file)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "Cannot read embedded resource.")
+		return
 	}
 	// Do not rely on Windows registry MIME associations for executable assets.
 	contentType := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
@@ -143,8 +143,15 @@ func (h *assetHandler) serveAsset(w http.ResponseWriter, r *http.Request, name s
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}
-	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeContent(w, r, path.Base(name), time.Time{}, reader)
+	sum := sha256.Sum256(data)
+	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
+	w.Header().Set("Vary", "Accept-Encoding")
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+	}
+	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
 }
 
 func requestPath(u *url.URL) (string, bool) {

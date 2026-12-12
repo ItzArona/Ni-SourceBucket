@@ -19,12 +19,13 @@ var (
 	ErrInvalidPeer    = errors.New("invalid remote address")
 )
 
-// RequestIdentity contains only peer-derived IPs and verified Access claims.
+// RequestIdentity contains peer-derived IP/scheme metadata and verified Access claims.
 type RequestIdentity struct {
 	ClientIP      string `json:"client_ip"`
 	PeerIP        string `json:"peer_ip"`
 	TrustedProxy  bool   `json:"trusted_proxy"`
 	ViaCloudflare bool   `json:"via_cloudflare"`
+	Proto         string `json:"proto"`
 	Email         string `json:"email,omitempty"`
 	Subject       string `json:"subject,omitempty"`
 }
@@ -51,7 +52,7 @@ func NewBoundary(runtime config.Runtime) (*Boundary, error) {
 }
 
 // Update validates before replacing the snapshot; a rejected update changes
-// nothing. Only the boundary-related Runtime fields are consumed.
+// nothing. Only the ingress and Access boundary fields are consumed.
 func (b *Boundary) Update(runtime config.Runtime) error {
 	prefixes := make([]netip.Prefix, 0, len(runtime.TrustedProxies))
 	for _, raw := range runtime.TrustedProxies {
@@ -126,12 +127,51 @@ func headerAddress(raw string) (netip.Addr, bool) {
 	return addr.Unmap(), true
 }
 
+func resolveProto(r *http.Request, trusted bool) string {
+	proto := "http"
+	if r.TLS != nil {
+		proto = "https"
+	}
+	if !trusted {
+		return proto
+	}
+	if xfp := r.Header.Values("X-Forwarded-Proto"); len(xfp) == 1 {
+		first, _, _ := strings.Cut(xfp[0], ",")
+		switch strings.ToLower(strings.TrimSpace(first)) {
+		case "https":
+			return "https"
+		case "http":
+			return "http"
+		}
+	}
+	if visitor := r.Header.Values("CF-Visitor"); len(visitor) == 1 && len(visitor[0]) <= 256 {
+		var parsed struct {
+			Scheme string `json:"scheme"`
+		}
+		if json.Unmarshal([]byte(visitor[0]), &parsed) == nil {
+			switch strings.ToLower(strings.TrimSpace(parsed.Scheme)) {
+			case "https":
+				return "https"
+			case "http":
+				return "http"
+			}
+		}
+	}
+	return proto
+}
+
 func resolveIdentity(r *http.Request, state boundaryState) (RequestIdentity, error) {
 	peer, err := peerAddress(r.RemoteAddr)
 	if err != nil {
 		return RequestIdentity{}, err
 	}
-	id := RequestIdentity{ClientIP: peer.String(), PeerIP: peer.String(), TrustedProxy: state.trusts(peer)}
+	trusted := state.trusts(peer)
+	id := RequestIdentity{
+		ClientIP:     peer.String(),
+		PeerIP:       peer.String(),
+		TrustedProxy: trusted,
+		Proto:        resolveProto(r, trusted),
+	}
 	if !id.TrustedProxy {
 		return id, nil
 	}
@@ -189,9 +229,8 @@ func (b *Boundary) ClientIP(r *http.Request) string {
 	return id.ClientIP
 }
 
-// Check enforces the optional ingress and Access policies, not application auth.
-// HTTP headers cannot prove a cloudflared process: Tunnel enforcement also needs
-// a loopback-only origin or network ACL that restricts the trusted ingress.
+// Check enforces optional ingress and Access policies, not application auth.
+// Headers cannot prove a proxy process: also restrict the origin with network ACLs.
 func (b *Boundary) Check(r *http.Request) (RequestIdentity, error) {
 	state := b.snapshot()
 	id, err := resolveIdentity(r, state)
@@ -235,6 +274,23 @@ func ClientIP(r *http.Request) string {
 	return peer.String()
 }
 
+// Proto returns the resolved request scheme ("http" or "https") from trusted
+// proxy headers or direct TLS state.
+func Proto(r *http.Request) string {
+	if id, ok := IdentityFromContext(r.Context()); ok && id.Proto != "" {
+		return id.Proto
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+// IsHTTPS reports whether the client connection is HTTPS directly or via a trusted proxy.
+func IsHTTPS(r *http.Request) bool {
+	return Proto(r) == "https"
+}
+
 func (b *Boundary) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := b.Check(r)
@@ -247,7 +303,9 @@ func (b *Boundary) Middleware(next http.Handler) http.Handler {
 				status, message = http.StatusUnauthorized, ErrAccessDenied.Error()
 			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("CDN-Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 			return

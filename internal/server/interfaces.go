@@ -30,10 +30,12 @@ type AuthService interface {
 }
 
 type Session struct {
-	Token     string
-	CSRF      string
-	Username  string
-	ExpiresAt time.Time
+	Token       string
+	CSRF        string
+	Username    string
+	DisplayName string
+	Avatar      string
+	ExpiresAt   time.Time
 }
 
 type Credentials struct {
@@ -45,11 +47,13 @@ type Credentials struct {
 }
 
 type Principal struct {
-	Name     string `json:"username"`
-	CSRF     string `json:"-"`
-	Session  bool   `json:"-"`
-	identity any
-	ip       string
+	Name        string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Avatar      string `json:"avatar"`
+	CSRF        string `json:"-"`
+	Session     bool   `json:"-"`
+	identity    any
+	ip          string
 }
 
 type principalContextKey struct{}

@@ -236,17 +236,11 @@ func TestHeadlessSettingsRestoreCredentialsAndLiveBoundary(t *testing.T) {
 		t.Fatal("GitHub credentials were not encrypted", err)
 	}
 	updated := cfg.Runtime()
-	updated.CFRequireTunnel = true
+	updated.TrustedProxies = []string{"127.0.0.1/32", "10.0.0.0/8"}
 	body, _ := json.Marshal(updated)
 	w := wiringRequest(app, "PUT", "/api/v1/settings/runtime", string(body), cookie, csrf, nil)
 	if w.Code != 200 {
 		t.Fatalf("runtime management seam: %d %s", w.Code, w.Body.String())
-	}
-	for _, path := range []string{"/healthz", "/", "/api/v1/bootstrap/status"} {
-		denied := wiringRequest(app, "GET", path, "", nil, "", nil)
-		if denied.Code != 403 {
-			t.Fatalf("live boundary missed %s: %d", path, denied.Code)
-		}
 	}
 	forwarded := map[string]string{"CF-Connecting-IP": "198.51.100.7"}
 	if w := wiringRequest(app, "GET", "/healthz", "", nil, "", forwarded); w.Code != 200 {
@@ -258,7 +252,7 @@ func TestHeadlessSettingsRestoreCredentialsAndLiveBoundary(t *testing.T) {
 	// Deliberately leave the old env PAT and relaxed runtime in the next Config.
 	cfg.ApplyRuntime(config.Runtime{PublicURL: "https://bucket.example", DefaultStorage: "local", TrustedProxies: []string{"127.0.0.1/32"}})
 	restarted := wiringApp(t, cfg)
-	if restarted.storage.GitHub().Token != "rotated-pat" || restarted.storage.GitHub().Repo != "owner/preserved" || !cfg.Runtime().CFRequireTunnel {
+	if restarted.storage.GitHub().Token != "rotated-pat" || restarted.storage.GitHub().Repo != "owner/preserved" || len(cfg.Runtime().TrustedProxies) != 2 {
 		t.Fatal("startup reverted persisted settings to stale env values")
 	}
 	cookie, csrf = loginWiringThroughProxy(t, restarted, forwarded)

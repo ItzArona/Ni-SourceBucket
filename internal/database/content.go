@@ -9,22 +9,28 @@ import (
 )
 
 func (r *Repository) CreateProject(ctx context.Context, ownerID string, p domain.Project) error {
+	loaders, mc, err := compatibilityJSON(p.Loaders, p.MCVersions)
+	if err != nil {
+		return err
+	}
 	tags, err := json.Marshal(p.Tags)
 	if err != nil {
 		return err
 	}
-	_, err = r.executor.ExecContext(ctx, `INSERT INTO projects(id,owner_id,slug,name,summary,description,type,icon,tags_json,created_at,updated_at,downloads) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, p.ID, ownerID, p.Slug, p.Name, p.Summary, p.Description, p.Type, p.Icon, string(tags), p.CreatedAt, p.UpdatedAt, p.Downloads)
+	_, err = r.executor.ExecContext(ctx, `INSERT INTO projects(id,owner_id,slug,name,summary,description,type,icon,tags_json,created_at,updated_at,downloads,loaders_json,mc_versions_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.ID, ownerID, p.Slug, p.Name, p.Summary, p.Description, p.Type, p.Icon, string(tags), p.CreatedAt, p.UpdatedAt, p.Downloads, loaders, mc)
 	return err
 }
 
-const projectColumns = `id,slug,name,summary,description,type,icon,tags_json,created_at,updated_at,downloads,(SELECT COUNT(*) FROM versions WHERE project_id=projects.id)`
+const projectColumns = `id,slug,name,summary,description,type,icon,tags_json,created_at,updated_at,downloads,(SELECT COUNT(*) FROM versions WHERE project_id=projects.id),loaders_json,mc_versions_json,
+(SELECT COALESCE(json_group_array(value),'[]') FROM (SELECT DISTINCT j.value AS value FROM versions v,json_each(v.mc_versions_json) j WHERE v.project_id=projects.id AND v.published=1 ORDER BY j.value)),
+(SELECT COALESCE(json_group_array(value),'[]') FROM (SELECT DISTINCT j.value AS value FROM versions v,json_each(v.loaders_json) j WHERE v.project_id=projects.id AND v.published=1 ORDER BY j.value))`
 
 type scanner interface{ Scan(...any) error }
 
 func scanProject(row scanner) (domain.Project, error) {
 	var p domain.Project
-	var tags string
-	if err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.Summary, &p.Description, &p.Type, &p.Icon, &tags, &p.CreatedAt, &p.UpdatedAt, &p.Downloads, &p.VersionCount); err != nil {
+	var tags, loaders, mc, aggregateMC, aggregateLoaders string
+	if err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.Summary, &p.Description, &p.Type, &p.Icon, &tags, &p.CreatedAt, &p.UpdatedAt, &p.Downloads, &p.VersionCount, &loaders, &mc, &aggregateMC, &aggregateLoaders); err != nil {
 		return p, err
 	}
 	if err := json.Unmarshal([]byte(tags), &p.Tags); err != nil {
@@ -32,6 +38,17 @@ func scanProject(row scanner) (domain.Project, error) {
 	}
 	if p.Tags == nil {
 		p.Tags = []string{}
+	}
+	for _, field := range []struct {
+		raw    string
+		target *[]string
+	}{{loaders, &p.Loaders}, {mc, &p.MCVersions}, {aggregateMC, &p.AggregateMCVersions}, {aggregateLoaders, &p.AggregateLoaders}} {
+		if err := json.Unmarshal([]byte(field.raw), field.target); err != nil {
+			return p, err
+		}
+		if *field.target == nil {
+			*field.target = []string{}
+		}
 	}
 	return p, nil
 }
@@ -78,17 +95,24 @@ func requireAffected(result sql.Result, err error) error {
 }
 
 func (r *Repository) UpdateProject(ctx context.Context, p domain.Project) error {
+	loaders, mc, err := compatibilityJSON(p.Loaders, p.MCVersions)
+	if err != nil {
+		return err
+	}
 	tags, err := json.Marshal(p.Tags)
 	if err != nil {
 		return err
 	}
-	return requireAffected(r.executor.ExecContext(ctx, `UPDATE projects SET slug=?,name=?,summary=?,description=?,type=?,icon=?,tags_json=?,updated_at=? WHERE id=?`, p.Slug, p.Name, p.Summary, p.Description, p.Type, p.Icon, string(tags), p.UpdatedAt, p.ID))
+	return requireAffected(r.executor.ExecContext(ctx, `UPDATE projects SET slug=?,name=?,summary=?,description=?,type=?,icon=?,tags_json=?,updated_at=?,loaders_json=?,mc_versions_json=? WHERE id=?`, p.Slug, p.Name, p.Summary, p.Description, p.Type, p.Icon, string(tags), p.UpdatedAt, loaders, mc, p.ID))
 }
 func (r *Repository) DeleteProject(ctx context.Context, id string) error {
 	return requireAffected(r.executor.ExecContext(ctx, "DELETE FROM projects WHERE id=?", id))
 }
 
 func (r *Repository) CreateVersion(ctx context.Context, v domain.Version) error {
+	if err := r.CheckReleaseConflict(ctx, v); err != nil {
+		return err
+	}
 	loaders, _ := json.Marshal(v.Loaders)
 	mc, _ := json.Marshal(v.MCVersions)
 	metadata, err := json.Marshal(v.Metadata)
