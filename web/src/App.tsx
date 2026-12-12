@@ -20,7 +20,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   Box,
-  ChevronDown,
   ChevronRight,
   FolderOpen,
   GitBranch as Github,
@@ -257,7 +256,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [showRecovery, setShowRecovery] = useState(false);
+
   if (status.authenticated) return <Navigate to="/app" replace />;
   if (setup && status.initialized) return <Navigate to="/login" replace />;
   if (!setup && !status.initialized) return <Navigate to="/setup" replace />;
@@ -372,24 +371,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
               <ArrowRight size={17} />
             </Submit>
           </form>
-          {!setup && (
-            <div className={`auth-recovery ${showRecovery ? "is-open" : ""}`}>
-              <button
-                type="button"
-                className="auth-recovery-trigger"
-                aria-expanded={showRecovery}
-                onClick={() => setShowRecovery((prev) => !prev)}
-              >
-                <span>忘记管理员密码？通过 .env 覆盖重置</span>
-                <ChevronDown size={15} />
-              </button>
-              {showRecovery && (
-                <div className="auth-recovery-panel">
-                  <CredentialRecovery />
-                </div>
-              )}
-            </div>
-          )}
+          {!setup && <CredentialRecovery />}
         </div>
       </main>
     </div>

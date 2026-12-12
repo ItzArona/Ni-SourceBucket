@@ -157,7 +157,20 @@ func (r *Repository) GetVersion(ctx context.Context, id string) (domain.Version,
 }
 
 func (r *Repository) ListVersions(ctx context.Context, projectID string) ([]domain.Version, error) {
-	rows, err := r.executor.QueryContext(ctx, "SELECT "+versionColumns+" FROM versions WHERE project_id=? ORDER BY created_at DESC,id", projectID)
+	return r.listVersions(ctx, projectID, false)
+}
+
+func (r *Repository) ListPublishedVersions(ctx context.Context, projectID string) ([]domain.Version, error) {
+	return r.listVersions(ctx, projectID, true)
+}
+
+func (r *Repository) listVersions(ctx context.Context, projectID string, publishedOnly bool) ([]domain.Version, error) {
+	query := "SELECT " + versionColumns + " FROM versions WHERE project_id=?"
+	if publishedOnly {
+		query += " AND published=1"
+	}
+	query += " ORDER BY created_at DESC,id"
+	rows, err := r.executor.QueryContext(ctx, query, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +186,7 @@ func (r *Repository) ListVersions(ctx context.Context, projectID string) ([]doma
 	}
 	return out, rows.Err()
 }
+
 func (r *Repository) PublishVersion(ctx context.Context, projectID, versionID string) error {
 	return requireAffected(r.executor.ExecContext(ctx, "UPDATE versions SET published=1 WHERE id=? AND project_id=?", versionID, projectID))
 }

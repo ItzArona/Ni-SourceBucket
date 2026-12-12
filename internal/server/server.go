@@ -22,20 +22,24 @@ const sessionCookie = "nsb_session"
 const jsonBodyLimit = int64(1 << 20)
 
 type Server struct {
-	cfg          *config.Config
-	auth         AuthService
-	repo         Repository
-	blobs        BlobStore
-	management   *management
-	capabilities *SecurityAdapter
-	loginLimits  *loginLimiter
-	mcp          http.Handler
+	cfg           *config.Config
+	auth          AuthService
+	repo          Repository
+	blobs         BlobStore
+	management    *management
+	capabilities  *SecurityAdapter
+	loginLimits   *loginLimiter
+	mcp           http.Handler
+	curseForgeIDs curseForgeIDStore
 }
 
 type Option func(*Server)
 
 func WithRepository(repo Repository) Option { return func(s *Server) { s.repo = repo } }
 func WithStorage(blobs BlobStore) Option    { return func(s *Server) { s.blobs = blobs } }
+func WithCurseForgeIDStore(store curseForgeIDStore) Option {
+	return func(s *Server) { s.curseForgeIDs = store }
+}
 
 func New(cfg *config.Config, auth AuthService, options ...Option) *Server {
 	s := &Server{cfg: cfg, auth: auth, loginLimits: newLoginLimiter(loginAttemptsPerWindow, loginWindow, loginIPCapacity)}
@@ -99,6 +103,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if isCurseForgeNamespace(path) {
+		s.curseForgeRoute(w, r)
+		return
+	}
+
 	if path == "/api/v1/projects" || strings.HasPrefix(path, "/api/v1/projects/") {
 		s.projectsRoute(w, r)
 		return

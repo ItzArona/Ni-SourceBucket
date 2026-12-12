@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { mcpClientExample, mcpCurlExample } from "../mcpSettings";
+import { Disclosure } from "./Disclosure";
 import "../compatibility.css";
 
 export function McpSettingsSection({
@@ -53,18 +54,16 @@ export function McpSettingsSection({
           。此页面只展示占位示例，不读取或回显你的实际 API key。
         </small>
       </div>
-      <details className="mcp-example">
-        <summary>客户端配置示例</summary>
+      <Disclosure title="客户端配置示例" className="mcp-example">
         <pre className="copyable">
           <code>{mcpClientExample(endpoint)}</code>
         </pre>
-      </details>
-      <details className="mcp-example">
-        <summary>HTTP 请求示例</summary>
+      </Disclosure>
+      <Disclosure title="HTTP 请求示例" className="mcp-example">
         <pre className="copyable">
           <code>{mcpCurlExample(endpoint)}</code>
         </pre>
-      </details>
+      </Disclosure>
       <p>
         同一项目的发布版本号或产物文件名重复会被拒绝。请让 LLM
         迭代发布版本号，并重新命名产物后再上传；仅改版本号不能解决同名文件冲突。同一

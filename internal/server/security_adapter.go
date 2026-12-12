@@ -94,9 +94,9 @@ func (a *SecurityAdapter) Authorize(ctx context.Context, p Principal, action, pr
 	if !ok {
 		return ErrUnauthorized
 	}
-	// A list endpoint has no single project to authorize. ListProjects performs
-	// policy-aware filtering itself instead of requiring a global '*' scope.
-	if action == security.ActionProjectsRead && projectID == "" {
+	// Session collections are owner-filtered by ListProjects. API tokens must
+	// still prove the read action and a nonempty scope, including catalog routes.
+	if action == security.ActionProjectsRead && projectID == "" && p.Session {
 		_, err := a.service.Me(ctx, actor)
 		return securityError(err)
 	}
@@ -232,6 +232,16 @@ func (a *SecurityAdapter) ListVersions(ctx context.Context, id string) ([]domain
 	v, err := a.service.ListVersions(ctx, actor, id)
 	return v, securityError(err)
 }
+
+func (a *SecurityAdapter) ListPublishedVersions(ctx context.Context, id string) ([]domain.Version, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := a.service.ListPublishedVersions(ctx, actor, id)
+	return versions, securityError(err)
+}
+
 func (a *SecurityAdapter) GetVersion(ctx context.Context, id string) (domain.Version, error) {
 	// Internal lookup is never returned before the route authorizes the actual
 	// project binding. Download-only tokens must not require metadata-read scope.

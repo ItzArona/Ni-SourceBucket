@@ -104,7 +104,7 @@ func (s *Store) configure() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 3 {
+	if version > 4 {
 		return errors.New("database schema is newer than this application")
 	}
 	for _, statement := range schemaStatements {
@@ -132,7 +132,7 @@ func (s *Store) configure() error {
 			}
 		}
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 3"); err != nil {
+	if _, err := tx.Exec("PRAGMA user_version = 4"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -298,4 +298,10 @@ var schemaStatements = []string{
 		created_at INTEGER NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS audits_created_idx ON audits(created_at DESC)`,
+	`CREATE TABLE IF NOT EXISTS curseforge_ids (
+		numeric_id INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind TEXT NOT NULL CHECK (kind IN ('project', 'file')),
+		native_id TEXT NOT NULL,
+		UNIQUE(kind, native_id)
+	)`,
 }

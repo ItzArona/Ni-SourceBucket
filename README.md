@@ -18,7 +18,7 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 - **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理，可选启用可信入口与 Cloudflare Access JWT 校验。不包含 Cloudflared 安装或隧道进程管理。
 - **自包含部署**：内嵌响应式 React 管理台和纯 Go SQLite 驱动，运行不需要 Node.js、外置前端服务或 C 工具链。
 
-当前面向单管理员的个人部署，提供自有 `/api/v1` API；不提供多人协作或 Modrinth / CurseForge 兼容 API，也不隶属于 Mojang、Microsoft、Modrinth 或 CurseForge。
+当前面向单管理员的个人部署，保留自有 `/api/v1` 管理 API，并提供沿用官方 `/v1`、`/v2` 路径的 [CurseForge 只读兼容 API](docs/API.md)，用于访问本实例授权的 Minecraft 项目；不是上游代理，不提供完整 CurseForge 平台功能、Modrinth 兼容 API 或多人协作，也不隶属于 Mojang、Microsoft、Modrinth 或 CurseForge。
 
 ## 快速开始
 

@@ -126,6 +126,7 @@ func newApplication(ctx context.Context, cfg *config.Config, ui http.Handler) (_
 	settings := settingsBridge{service: service}
 	api := server.New(cfg, adapter,
 		server.WithRepository(adapter),
+		server.WithCurseForgeIDStore(db),
 		server.WithStorage(blobs),
 		server.WithCapabilities(adapter),
 		server.WithManagement(settings, blobs, boundary),
@@ -161,6 +162,12 @@ func routeHandler(api, ui http.Handler) http.Handler {
 		switch lower {
 		case "api", "healthz", "bootstrap", "mcp":
 			if first != lower || (lower != "api" && r.URL.Path != "/"+lower) {
+				http.NotFound(w, r)
+				return
+			}
+			api.ServeHTTP(w, r)
+		case "v1", "v2":
+			if first != lower {
 				http.NotFound(w, r)
 				return
 			}

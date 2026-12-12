@@ -113,8 +113,10 @@ export function ErrorBox({
 }) {
   return (
     <div className="notice danger" role="alert">
-      <AlertCircle size={19} />
-      <div>
+      <span className="notice-icon" aria-hidden="true">
+        <AlertCircle size={18} />
+      </span>
+      <div className="notice-content">
         <strong>
           {error instanceof ApiError && error.status === 403
             ? "没有访问权限"
@@ -141,14 +143,23 @@ export function ErrorBox({
 export function Notice({
   children,
   tone = "info",
+  icon,
 }: {
   children: ReactNode;
   tone?: "info" | "success" | "warning";
+  icon?: ReactNode;
 }) {
   return (
     <div className={`notice ${tone}`} role="status">
-      {tone === "success" ? <Check size={18} /> : <AlertCircle size={18} />}
-      <div>{children}</div>
+      <span className="notice-icon" aria-hidden="true">
+        {icon ??
+          (tone === "success" ? (
+            <Check size={18} />
+          ) : (
+            <AlertCircle size={18} />
+          ))}
+      </span>
+      <div className="notice-content">{children}</div>
     </div>
   );
 }

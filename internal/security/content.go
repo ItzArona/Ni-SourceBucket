@@ -252,6 +252,15 @@ func (s *Service) GetVersion(ctx context.Context, actor Actor, projectID, versio
 }
 
 func (s *Service) ListVersions(ctx context.Context, actor Actor, projectID string) ([]domain.Version, error) {
+	return s.listVersions(ctx, actor, projectID, false)
+}
+
+// ListPublishedVersions uses the same authorization transaction as ListVersions.
+func (s *Service) ListPublishedVersions(ctx context.Context, actor Actor, projectID string) ([]domain.Version, error) {
+	return s.listVersions(ctx, actor, projectID, true)
+}
+
+func (s *Service) listVersions(ctx context.Context, actor Actor, projectID string, publishedOnly bool) ([]domain.Version, error) {
 	tx, err := s.store.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -260,7 +269,13 @@ func (s *Service) ListVersions(ctx context.Context, actor Actor, projectID strin
 	if err := s.authorizeTx(ctx, tx, actor, ActionVersionsRead, projectID, actor.ip, true); err != nil {
 		return nil, err
 	}
-	items, err := s.store.Repository(tx).ListVersions(ctx, projectID)
+	repo := s.store.Repository(tx)
+	var items []domain.Version
+	if publishedOnly {
+		items, err = repo.ListPublishedVersions(ctx, projectID)
+	} else {
+		items, err = repo.ListVersions(ctx, projectID)
+	}
 	if err != nil {
 		return nil, err
 	}

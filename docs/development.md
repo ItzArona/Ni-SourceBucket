@@ -172,6 +172,18 @@ python -B scripts/smoke/integration_acceptance.py --exe bin/ni-sourcebucket-wind
 
 脚本中任一分组失败会返回非零，输出仅列实际结果；不打印私有响应和凭据。它不是浏览器测试，不覆盖真实云服务、超大 ZIP 内存压力或完整裁剪交互，应与既有 E2E 和浏览器核对一起运行，不能据此宣称整个矩阵通过。
 
+### CurseForge 真实 HTTP 验收
+
+`docs/API.md` 列出官方路径的只读兼容子集、Token 权限、参数与局限性。独立脚本通过真实二进制检查目录、筛选、分页、批量读取、草稿隔离、下载字节和 SHA1、私有缓存、重启 ID 稳定性，以及原生 API / SPA 边界：
+
+```powershell
+python -B scripts/smoke/curseforge.py --exe bin/ni-sourcebucket-windows-amd64.exe
+# Optional: CURSEFORGE_API_KEY must already exist in this process environment.
+python -B scripts/smoke/curseforge.py --exe bin/ni-sourcebucket-windows-amd64.exe --live
+```
+
+默认不联网、不需要官方密钥。`--live` 才请求官方 OpenAPI 和公开响应并逐项对照；网络失败、字段类型或目录变化会返回非零。官方密钥仅用于上游请求，不发送至本地服务或写入测试产物。所有临时项目、凭据与 SQLite 均隔离，退出时清理；本地测试不会访问生产数据库。
+
 ## 新功能验收矩阵
 
 以下是整合后的验收目标，不是仅凭已有测试数量即可宣称通过的清单。针对最终合并代码运行测试，记录实际提交和失败原因；旧工作树通过不代表当前产物通过。

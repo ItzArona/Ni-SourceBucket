@@ -97,7 +97,7 @@ func TestSchemaV2MigrationAddsProjectCompatibilityWithoutDamagingRows(t *testing
 		t.Fatal(p, err)
 	}
 	var version int
-	if err = reopened.DB().QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+	if err = reopened.DB().QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		t.Fatal(version, err)
 	}
 }

@@ -25,6 +25,8 @@ describe("MCP workshop settings", () => {
       </MemoryRouter>
     );
     expect(html).toContain("默认关闭");
+    expect(html).toContain('class="mcp-endpoint copyable"');
+    expect(html).toMatch(/class="[^"]*mcp-example/);
     expect(html).toContain('role="switch"');
     expect(html).not.toContain(" checked=");
     expect(html).toContain("Apikey");

@@ -215,8 +215,8 @@ function RuntimeForm() {
               ariaLabel="默认存储"
             />
           </Field>
-          <Notice>
-            <ShieldCheck size={14} /> 若经由反向代理或 Cloudflare
+          <Notice icon={<ShieldCheck size={18} />}>
+            若经由反向代理或 Cloudflare
             代理部署，请在边缘侧配置转发头与缓存规则，服务端已默认对敏感 API
             与私有下载响应采取防缓存策略。
           </Notice>
@@ -311,25 +311,27 @@ function GithubForm() {
       <form className="settings-form form-stack" onSubmit={submit}>
         <fieldset className="radio-cards select-none">
           <legend className="select-none">认证方式</legend>
-          {[
-            ["none", "未启用"],
-            ["pat", "Personal Token"],
-            ["app", "GitHub App"],
-          ].map(([value, label]) => (
-            <label className="radio-card select-none" key={value}>
-              <input
-                type="radio"
-                name="auth_mode"
-                value={value}
-                checked={mode === value}
-                onChange={() => {
-                  setMode(value as GitHubSettings["auth_mode"]);
-                  setSaved(false);
-                }}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
+          <div className="radio-card-options">
+            {[
+              ["none", "未启用"],
+              ["pat", "Personal Token"],
+              ["app", "GitHub App"],
+            ].map(([value, label]) => (
+              <label className="radio-card select-none" key={value}>
+                <input
+                  type="radio"
+                  name="auth_mode"
+                  value={value}
+                  checked={mode === value}
+                  onChange={() => {
+                    setMode(value as GitHubSettings["auth_mode"]);
+                    setSaved(false);
+                  }}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
         </fieldset>
         {mode !== "none" && (
           <>
@@ -404,9 +406,8 @@ function GithubForm() {
             )}
           </>
         )}
-        <Notice>
-          <ShieldCheck size={14} /> 启用 GitHub
-          存储前，请确认目标私有仓库与授权权限已配置正确。
+        <Notice icon={<ShieldCheck size={18} />}>
+          启用 GitHub 存储前，请确认目标私有仓库与授权权限已配置正确。
         </Notice>
         {Boolean(error) && <ErrorBox error={error} />}
         {saved && <Notice tone="success">GitHub 设置已保存。</Notice>}
