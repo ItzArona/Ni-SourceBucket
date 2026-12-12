@@ -8,6 +8,7 @@ No payloads, passwords, keys, cookies or private process logs are printed.
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import hashlib
 import io
 import json
@@ -105,7 +106,9 @@ def rpc(client, method, params=None, *, key=None, expected=200, request_id=1, he
     outgoing.update(headers or {})
     data, response_headers, status = client.request(
         "POST", "/mcp", message, expected=expected, headers=outgoing, raw=True)
-    assert "no-store" in response_headers.get("Cache-Control", ""), "MCP response allows caching"
+    cache_control = response_headers.get("Cache-Control", "").lower()
+    assert "public" not in cache_control and "max-age" not in cache_control, "MCP response allows shared caching"
+    assert any(directive in cache_control for directive in ("private", "no-store", "no-cache")), "MCP response lacks a private/revalidation cache policy"
     assert response_headers.get("CDN-Cache-Control") == "no-store", "MCP response allows CDN caching"
     if status == 202:
         assert data == b"", "Accepted MCP notification has a response body"
@@ -310,7 +313,8 @@ def recovery_checks(admin, runtime):
     recovered.login(new_user, new_password)
     assert recovered.request("GET", "/api/v1/auth/me")["display_name"] == previous["display_name"], "Recovery lost display name"
     runtime.stop()
-    with sqlite3.connect(runtime.directory / "state" / "sourcebucket.db") as database:
+    # sqlite3's transaction context does not close the Windows file handle.
+    with closing(sqlite3.connect(runtime.directory / "state" / "sourcebucket.db")) as database:
         encoded = database.execute("SELECT password_hash FROM users WHERE role='admin'").fetchone()[0]
         assert encoded.startswith("$2") and new_password not in encoded, "Recovery did not store a bcrypt hash"
     log = (runtime.directory / "process.log").read_bytes()

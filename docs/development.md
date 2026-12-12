@@ -28,19 +28,19 @@ pnpm test         # 运行前端测试与 Go 测试
 
 ## 项目结构
 
-| 路径                  | 职责                                                |
-| --------------------- | --------------------------------------------------- |
-| `cmd/sourcebucket`    | 启动入口、组件接线与服务生命周期                    |
-| `internal/config`     | 启动配置、密钥持久化与运行时设置                    |
-| `internal/database`   | SQLite、迁移和数据访问                              |
-| `internal/security`   | 初始化、登录、Token、签名链接和加密凭据             |
-| `internal/server`     | HTTP API、权限边界与文件发布流程                    |
-| `internal/storage`    | 本地磁盘与 GitHub 存储后端                          |
-| `internal/minecraft`  | 有界 ZIP / JAR 元数据解析与文件哈希                 |
-| `internal/cloudflare` | 可信代理的客户端 IP / 协议解析；不管理隧道或 Access |
-| `web/src`             | React 管理台                                        |
-| `web/embed.go`        | 编译产物嵌入与 SPA 静态资源处理                     |
-| `scripts`             | 正式构建、资源检查与真实单文件 E2E                  |
+| 路径                  | 职责                                                               |
+| --------------------- | ------------------------------------------------------------------ |
+| `cmd/sourcebucket`    | 启动入口、组件接线与服务生命周期                                   |
+| `internal/config`     | 启动配置、密钥持久化与运行时设置                                   |
+| `internal/database`   | SQLite、迁移和数据访问                                             |
+| `internal/security`   | 初始化、登录、Token、签名链接和加密凭据                            |
+| `internal/server`     | HTTP API、权限边界与文件发布流程                                   |
+| `internal/storage`    | 本地磁盘与 GitHub 存储后端                                         |
+| `internal/minecraft`  | 有界 ZIP / JAR 元数据解析与文件哈希                                |
+| `internal/cloudflare` | 可信代理 IP / 协议、可选可信入口与 Access JWT 校验；不管理隧道进程 |
+| `web/src`             | React 管理台                                                       |
+| `web/embed.go`        | 编译产物嵌入与 SPA 静态资源处理                                    |
+| `scripts`             | 正式构建、资源检查与真实单文件 E2E                                 |
 
 ## 正式构建
 
@@ -159,7 +159,7 @@ python scripts/smoke/e2e.py --exe bin/ni-sourcebucket-linux-amd64 --browser-chan
 
 脚本在结束或断言失败后精确停止所启动的服务并清理随机配置、密钥和数据；不要把临时目录设为生产数据目录。可选截图输出不包含凭据，也不应提交到 Git。
 
-GitHub 相关 Go 测试使用受控 HTTP 服务，不需要真实凭据；代理边界测试验证可信 peer、转发 IP 和协议解析。它们不代表真实 GitHub 上传或外部 HTTPS / 隧道部署已完成联通验证。应用已移除 Cloudflared 管理和 Access JWT 验证，不能再用旧版相关测试或文档作为安全保证。
+GitHub 相关 Go 测试使用受控 HTTP 服务，不需要真实凭据；代理边界测试验证可信 peer、转发 IP、协议解析与可选 Access JWT 策略。它们不代表真实 GitHub 上传或外部 HTTPS / 隧道 / Access 部署已完成联通验证。应用只移除了 Cloudflared 进程与隧道管理界面，服务端仍保留可选的可信入口和 Access JWT 校验，配置与外部网络边界见部署文档。
 
 ### 独立整合验收脚本
 
@@ -186,7 +186,7 @@ python -B scripts/smoke/integration_acceptance.py --exe bin/ni-sourcebucket-wind
 | MCP 权限与隔离     | 复用 API Key 的动作、项目、IP、有效期和限流约束                                                       | 撤销、过期、错误项目或缺少动作均拒绝；不允许任意 URL 抓取、本机路径读取或返回存储秘密                                           |
 | 归档与图片         | 有界读取元数据，允许有效 PNG / JPEG 等受支持图片                                                      | 目录穿越、重复关键条目、超量条目、声明 / 实际解压膨胀、畸形归档、伪造图片头和巨大像素图片                                       |
 | 管理员恢复         | 使用启动配置恢复密码及可选用户名；密码为哈希；旧会话失效                                              | 单独设置新用户名、弱密码、用户名冲突失败时不应部分更新；日志、导出和响应不得泄露恢复秘密                                        |
-| 隧道移除与代理     | 无旧管理界面或服务端隧道 / Access 接口；显式可信代理可解析 IP / HTTPS                                 | 直接请求伪造 CF / X-Forwarded 头不能改变身份、限流或 Cookie；普通 API Key 不得管理配置                                          |
+| 隧道管理移除与代理 | 无旧隧道进程管理界面或控制接口；显式可信代理可解析 IP / HTTPS；可选 Access JWT 与可信入口策略保留     | 伪造转发头不能改变身份或协议；伪造 / 过期 JWT 拒绝；基本设置保存不能静默清除已有策略；API Key 不得管理配置                      |
 | 浏览器与隐私       | 桌面 / 移动端、浅色 / 深色主题；资料自动填充可修改；图标 / 头像裁剪、缩放、取消；昵称与用户名分别展示 | 覆盖用户已编辑值、解析结果不确定却无提示、模态框溢出、非内容控件可误选、私有数据被公共缓存                                      |
 
 浏览器测试使用真实内嵌产物，先导航并等待网络空闲，再根据实际 DOM 选择控件。不要为测试关闭 CSP、放宽鉴权、使用生产凭据或终止非测试进程。

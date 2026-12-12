@@ -15,7 +15,7 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 - **多种存储后端**：本地磁盘、GitHub Releases、仓库 Contents 和加密 Secret Gist；GitHub 支持 PAT 或 App 安装凭据。
 - **管理员资料与恢复**：昵称和登录用户名分开显示，支持头像和项目图标；首次启动可浏览器引导或 `.env` 无界面初始化，忘记凭据时可通过受保护启动配置应急恢复。
 - **MCP 发布**：默认关闭的标准 MCP Streamable HTTP 服务；在工坊设置中开启后，每次请求都须提供有效 `Apikey`，复用 API Token 的权限限制，详见 [MCP 文档](docs/mcp.md)。
-- **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理。不包含 Cloudflared 安装、隧道管理或 Cloudflare Access 验证。
+- **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理，可选启用可信入口与 Cloudflare Access JWT 校验。不包含 Cloudflared 安装或隧道进程管理。
 - **自包含部署**：内嵌响应式 React 管理台和纯 Go SQLite 驱动，运行不需要 Node.js、外置前端服务或 C 工具链。
 
 当前面向单管理员的个人部署，提供自有 `/api/v1` API；不提供多人协作或 Modrinth / CurseForge 兼容 API，也不隶属于 Mojang、Microsoft、Modrinth 或 CurseForge。

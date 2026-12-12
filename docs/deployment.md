@@ -102,13 +102,17 @@ Secret Gist 只是 unlisted，持有链接的人可以访问远端内容，不�
 
 ## HTTPS、外部隧道与可信代理
 
-应用不安装或运行 Cloudflared，不生成隧道配置、不管理隧道凭据，也不验证 Cloudflare Access JWT。旧版的隧道与 Access 设置和接口已移除；不要依赖旧的 `NSB_CF_REQUIRE_TUNNEL` 或 `NSB_CF_ACCESS_*` 配置保护源站。
+应用不安装或运行 Cloudflared，不生成隧道配置、不管理隧道凭据。旧的隧道进程管理与 Access 管理界面已移除，但服务端保留独立、可选的可信入口策略与 Cloudflare Access JWT 校验；它们不是代理部署或应用登录的替代品。
 
 如需 Cloudflare Tunnel 或其他反向代理，按相应供应商文档在应用之外部署。应用保持 `NSB_HOST=127.0.0.1`，公共地址设为实际 HTTPS origin，例如 `NSB_PUBLIC_URL=https://mods.example.com`。如果源站必须监听局域网，使用防火墙或网络 ACL 限制可连接的代理节点，不能只凭 HTTP 头判断请求来自隧道。
 
 `NSB_TRUSTED_PROXIES` 只填写实际直连源站的代理 CIDR。直接访问且没有反向代理时，应留空；使用同机代理时才按实际需要显式信任 `127.0.0.1/32`、`::1/128`。不要使用 `0.0.0.0/0` 或 `::/0`。升级已有部署时，也应检查管理台中保存的可信代理列表，移除不再使用的代理。
 
 代理必须清洗客户端提交的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Forwarded-Proto` 等头，再写入可信值。非可信 peer 的转发头不得用于 IP 权限、限流或 Secure Cookie 判断。可信代理应准确传递客户端协议；配置了代理不意味着绕过登录、API Key、项目权限或 CSRF。
+
+可选的 `NSB_CF_REQUIRE_TUNNEL=true` 要求直接连接的 peer 在显式可信代理列表内，且提供有效 `CF-Connecting-IP`；这不是隧道进程检测或隧道身份的密码学证明，仍需 loopback / 防火墙保护源站。配置 `NSB_CF_ACCESS_TEAM_DOMAIN=https://TEAM.cloudflareaccess.com` 与 `NSB_CF_ACCESS_AUDIENCE` 两项后启用 Access JWT 校验，包括 RS256 签名、issuer、audience 和有效期；`NSB_CF_ACCESS_REQUIRE_EMAIL=true` 额外要求经过验证的 email 声明，不能单独用一个邮件头替代 JWT。JWKS 获取需要访问对应 Cloudflare Access 域名。建议先确认外部入口与策略可用，再启用以免锁定自己。
+
+上述安全策略也会持久化在运行时配置中；已有数据库不会因仅编辑 `.env` 而覆盖。管理台保存基本设置时不会清除已有策略：运行时 PUT 中省略或设为 `null` 的 `cf_require_tunnel` / `cf_access_*` 保留原值，只有显式 `false` / 空字符串才会变更对应策略，且仍需通过配置校验。公共 URL、可信代理、默认存储及 MCP 开关仍应以先 GET 后修改的完整快照提交。
 
 ### 缓存与隐私
 
