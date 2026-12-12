@@ -16,7 +16,7 @@ export type TokenAction = (typeof tokenActions)[number][0];
 
 export function passwordError(password: string): string | null {
   const length = new TextEncoder().encode(password).byteLength;
-  return length < 12 || length > 72 ? "密码长度需在 12 到 72 字节之间。" : null;
+  return length < 12 || length > 72 ? "密码长度需在 12 到 72 字节之间" : null;
 }
 
 export function selectedActions(form: FormData): TokenAction[] {

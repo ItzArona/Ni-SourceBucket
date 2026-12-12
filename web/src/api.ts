@@ -10,11 +10,12 @@ import type {
   TokenInput,
   Version,
 } from "./types";
+import { errorMessage } from "./errorMessages";
 
 export class ApiError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
-    super(message);
+    super(errorMessage(message, status));
     this.name = "ApiError";
     this.status = status;
   }
@@ -32,7 +33,7 @@ export async function request<T>(
   options: RequestInit = {}
 ): Promise<T> {
   if (!path.startsWith("/") || path.startsWith("//"))
-    throw new ApiError("不允许跨站 API 请求。", 0);
+    throw new ApiError("不允许跨站 API 请求", 0);
   const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
@@ -53,7 +54,7 @@ export async function request<T>(
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError")
       throw error;
-    throw new ApiError("无法连接服务器。请检查服务是否启动，或稍后重试。", 0);
+    throw new ApiError("无法连接服务器", 0);
   }
   if (response.status === 204) return undefined as T;
   let payload: unknown;
@@ -61,27 +62,17 @@ export async function request<T>(
     payload = await response.json();
   } catch {
     throw new ApiError(
-      `服务器未返回有效 JSON（HTTP ${response.status}）。请检查 API 与反向代理配置。`,
+      `服务器未返回有效 JSON（HTTP ${response.status}）`,
       response.status
     );
   }
   const envelope = payload as { data?: T; error?: unknown } | null;
   if (!response.ok || (envelope && "error" in envelope)) {
-    const message =
-      typeof envelope?.error === "string"
-        ? envelope.error
-        : response.status === 401
-        ? "登录已失效，请重新登录。"
-        : response.status === 403
-        ? "没有执行此操作的权限。"
-        : `请求失败（HTTP ${response.status}）。`;
+    const message = typeof envelope?.error === "string" ? envelope.error : "";
     throw new ApiError(message, response.status);
   }
   if (!envelope || !Object.prototype.hasOwnProperty.call(envelope, "data"))
-    throw new ApiError(
-      "API 响应缺少 data 字段，请检查服务端版本。",
-      response.status
-    );
+    throw new ApiError("API 响应缺少 data 字段", response.status);
   return envelope.data as T;
 }
 const json = (method: string, body?: unknown): RequestInit => ({
