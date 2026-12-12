@@ -28,19 +28,19 @@ pnpm test         # 运行前端测试与 Go 测试
 
 ## 项目结构
 
-| 路径                  | 职责                                    |
-| --------------------- | --------------------------------------- |
-| `cmd/sourcebucket`    | 启动入口、组件接线与服务生命周期        |
-| `internal/config`     | 启动配置、密钥持久化与运行时设置        |
-| `internal/database`   | SQLite、迁移和数据访问                  |
-| `internal/security`   | 初始化、登录、Token、签名链接和加密凭据 |
-| `internal/server`     | HTTP API、权限边界与文件发布流程        |
-| `internal/storage`    | 本地磁盘与 GitHub 存储后端              |
-| `internal/minecraft`  | 有界 ZIP / JAR 元数据解析与文件哈希     |
-| `internal/cloudflare` | 可信代理、Access 验证、隧道配置与诊断   |
-| `web/src`             | React 管理台                            |
-| `web/embed.go`        | 编译产物嵌入与 SPA 静态资源处理         |
-| `scripts`             | 正式构建、资源检查与真实单文件 E2E      |
+| 路径                  | 职责                                                |
+| --------------------- | --------------------------------------------------- |
+| `cmd/sourcebucket`    | 启动入口、组件接线与服务生命周期                    |
+| `internal/config`     | 启动配置、密钥持久化与运行时设置                    |
+| `internal/database`   | SQLite、迁移和数据访问                              |
+| `internal/security`   | 初始化、登录、Token、签名链接和加密凭据             |
+| `internal/server`     | HTTP API、权限边界与文件发布流程                    |
+| `internal/storage`    | 本地磁盘与 GitHub 存储后端                          |
+| `internal/minecraft`  | 有界 ZIP / JAR 元数据解析与文件哈希                 |
+| `internal/cloudflare` | 可信代理的客户端 IP / 协议解析；不管理隧道或 Access |
+| `web/src`             | React 管理台                                        |
+| `web/embed.go`        | 编译产物嵌入与 SPA 静态资源处理                     |
+| `scripts`             | 正式构建、资源检查与真实单文件 E2E                  |
 
 ## 正式构建
 
@@ -87,22 +87,31 @@ pnpm typecheck
 pnpm test:web
 ```
 
-Go / PowerShell：
+Go / PowerShell（从仓库根目录运行，缓存仅写入忽略的 `.snow/`）：
 
 ```powershell
+$cache = Join-Path (Get-Location).Path '.snow/build-cache'
+$env:GOCACHE = Join-Path $cache 'go'
+$env:GOTMPDIR = Join-Path $cache 'tmp'
+New-Item -ItemType Directory -Force -Path $env:GOCACHE, $env:GOTMPDIR | Out-Null
 $env:CGO_ENABLED='0'
 go mod verify
 go test -mod=readonly -count=1 ./...
-go vet ./...
+go vet -mod=readonly ./...
 ```
 
 Go / Bash：
 
 ```sh
+export GOCACHE="$PWD/.snow/build-cache/go"
+export GOTMPDIR="$PWD/.snow/build-cache/tmp"
+mkdir -p "$GOCACHE" "$GOTMPDIR"
 CGO_ENABLED=0 go mod verify
 CGO_ENABLED=0 go test -mod=readonly -count=1 ./...
-CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go vet -mod=readonly ./...
 ```
+
+这些只设置当前进程环境，不使用 `go env -w` 修改全局配置。新增依赖确需 `go mod tidy` 时，在包含最终全部 import 的整合代码上执行，审阅 `go.mod` / `go.sum`，再用 `-mod=readonly` 重跑验证；不要提交缓存或临时 modfile。
 
 可选竞态检测需要 C 编译器，但不改变正式产物的纯 Go 构建方式：
 
@@ -150,7 +159,37 @@ python scripts/smoke/e2e.py --exe bin/ni-sourcebucket-linux-amd64 --browser-chan
 
 脚本在结束或断言失败后精确停止所启动的服务并清理随机配置、密钥和数据；不要把临时目录设为生产数据目录。可选截图输出不包含凭据，也不应提交到 Git。
 
-GitHub / Cloudflare 相关 Go 测试使用受控 HTTP 服务，不需要真实凭据。这验证协议和边界处理，不代表线上上传、隧道或 Access 策略已完成联通验证。正式部署仍需使用自己的凭据验证。
+GitHub 相关 Go 测试使用受控 HTTP 服务，不需要真实凭据；代理边界测试验证可信 peer、转发 IP 和协议解析。它们不代表真实 GitHub 上传或外部 HTTPS / 隧道部署已完成联通验证。应用已移除 Cloudflared 管理和 Access JWT 验证，不能再用旧版相关测试或文档作为安全保证。
+
+### 独立整合验收脚本
+
+`scripts/smoke/integration_acceptance.py` 复用既有 E2E 的私有运行目录和 HTTP 客户端，针对真实宿主二进制检查游戏版本字段、默认值与汇总、发布元数据编辑、版本号或文件名的并发冲突、原存储不变、图片验证、代理默认边界、MCP 协议与每请求鉴权，以及管理员应急恢复。
+
+```powershell
+python -B scripts/smoke/integration_acceptance.py --help
+python -B scripts/smoke/integration_acceptance.py --exe bin/ni-sourcebucket-windows-amd64.exe --runtime-root .snow/integration-runtime
+```
+
+脚本中任一分组失败会返回非零，输出仅列实际结果；不打印私有响应和凭据。它不是浏览器测试，不覆盖真实云服务、超大 ZIP 内存压力或完整裁剪交互，应与既有 E2E 和浏览器核对一起运行，不能据此宣称整个矩阵通过。
+
+## 新功能验收矩阵
+
+以下是整合后的验收目标，不是仅凭已有测试数量即可宣称通过的清单。针对最终合并代码运行测试，记录实际提交和失败原因；旧工作树通过不代表当前产物通过。
+
+| 范围               | 正向验收                                                                                              | 必须覆盖的反例                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 游戏版本与发布版本 | 项目创建和发布前可发现适用 Minecraft 版本；发布版本号独立；手工值在保存、重启、列表和详情中保持一致   | 不把资源版本号当作游戏版本；不按逗号拆坏 `[1.20,1.22)`；未知、占位符和推断信息明确提示                                          |
+| 自动解析           | Fabric / Quilt 范围，Forge / NeoForge 依赖，旧版 `mcmod.info`，插件与整合包可展示来源和警告           | 插件 `api-version` 只是 API 基线，不能当完整兼容范围；数据包 `pack_format` 不推断精确版本；混合 `assets/` 与 `data/` 不武断分类 |
+| 预检与发布         | 上传前解析、人工核对和提交发布状态清晰；预检本身不创建可下载发布                                      | 跨项目越权、重复提交、并发提交和请求取消不得覆盖文件；不要将预检成功描述为已发布                                                |
+| 重复发布保护       | 同项目内重复发布版本号或文件名均拒绝，并提示迭代版本号、修改文件名                                    | 同时提交多个 REST / MCP 请求，只能有一个成功；已有对象内容与哈希不变；不同项目允许独立命名                                      |
+| MCP 协议与开关     | 初始化、工具发现、工具调用可由 MCP 客户端执行；工坊开关默认关闭                                       | 每次请求都需有效 `Apikey`，不能依靠 Cookie 或初始化会话续权；关闭后旧客户端立即不可用                                           |
+| MCP 权限与隔离     | 复用 API Key 的动作、项目、IP、有效期和限流约束                                                       | 撤销、过期、错误项目或缺少动作均拒绝；不允许任意 URL 抓取、本机路径读取或返回存储秘密                                           |
+| 归档与图片         | 有界读取元数据，允许有效 PNG / JPEG 等受支持图片                                                      | 目录穿越、重复关键条目、超量条目、声明 / 实际解压膨胀、畸形归档、伪造图片头和巨大像素图片                                       |
+| 管理员恢复         | 使用启动配置恢复密码及可选用户名；密码为哈希；旧会话失效                                              | 单独设置新用户名、弱密码、用户名冲突失败时不应部分更新；日志、导出和响应不得泄露恢复秘密                                        |
+| 隧道移除与代理     | 无旧管理界面或服务端隧道 / Access 接口；显式可信代理可解析 IP / HTTPS                                 | 直接请求伪造 CF / X-Forwarded 头不能改变身份、限流或 Cookie；普通 API Key 不得管理配置                                          |
+| 浏览器与隐私       | 桌面 / 移动端、浅色 / 深色主题；资料自动填充可修改；图标 / 头像裁剪、缩放、取消；昵称与用户名分别展示 | 覆盖用户已编辑值、解析结果不确定却无提示、模态框溢出、非内容控件可误选、私有数据被公共缓存                                      |
+
+浏览器测试使用真实内嵌产物，先导航并等待网络空闲，再根据实际 DOM 选择控件。不要为测试关闭 CSP、放宽鉴权、使用生产凭据或终止非测试进程。
 
 ## 发布检查
 
