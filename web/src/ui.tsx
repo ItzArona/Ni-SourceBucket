@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiError } from "./api";
+import { errorMessage } from "./errorMessages";
 
 export const typeNames: Record<string, string> = {
   mod: "模组",
@@ -64,7 +65,14 @@ export function expiry(value: string) {
   return value ? Math.floor(new Date(value).getTime() / 1000) : 0;
 }
 export function message(error: unknown) {
-  return error instanceof Error ? error.message : "操作未完成，请稍后重试。";
+  return errorMessage(
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+      ? error
+      : "",
+    error instanceof ApiError ? error.status : undefined
+  );
 }
 
 export function useLoad<T>(
@@ -112,21 +120,11 @@ export function ErrorBox({
   retry?: () => void;
 }) {
   return (
-    <div className="notice danger" role="alert">
+    <div className="notice danger" role="alert" aria-atomic="true">
       <span className="notice-icon" aria-hidden="true">
         <AlertCircle size={18} />
       </span>
-      <div className="notice-content">
-        <strong>
-          {error instanceof ApiError && error.status === 403
-            ? "没有访问权限"
-            : "这次没有顺利完成"}
-        </strong>
-        <p>{message(error)}</p>
-        {error instanceof ApiError && error.status === 401 && (
-          <a href="/login">重新登录</a>
-        )}
-      </div>
+      <div className="notice-content">{message(error)}</div>
       {retry && (
         <button
           className="icon-button"
@@ -134,7 +132,7 @@ export function ErrorBox({
           onClick={retry}
           aria-label="重试"
         >
-          <RefreshCw size={17} />
+          <RefreshCw size={17} aria-hidden="true" />
         </button>
       )}
     </div>
