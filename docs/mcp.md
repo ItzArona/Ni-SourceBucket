@@ -49,7 +49,16 @@ If the client sends an `Origin`, it must exactly match the configured `public_ur
 1. Send the normal MCP initialization request:
 
    ```json
-   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"publishing-client","version":"1.0"}}}
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "initialize",
+     "params": {
+       "protocolVersion": "2025-06-18",
+       "capabilities": {},
+       "clientInfo": { "name": "publishing-client", "version": "1.0" }
+     }
+   }
    ```
 
    The SDK responds with the negotiated version, server information, and tools capability. `2025-06-18` is the recommended protocol version. The pinned SDK also recognizes `2024-11-05`, `2025-03-26`, and `2025-11-25`; unsupported HTTP `MCP-Protocol-Version` values receive HTTP 400. A newer unsupported initialization version is negotiated down by the SDK.
@@ -64,17 +73,17 @@ This is a **stateless** server: no `Mcp-Session-Id` is issued or retained and no
 
 All input schemas reject unknown properties, including paths, URLs, storage references, credentials, and server-managed project fields.
 
-| Tool | Inputs | Existing permission |
-| --- | --- | --- |
-| `sourcebucket_workshop_capabilities` | `{}` | Any valid API key; returns only supported types, safe limits, and publishing rules |
-| `sourcebucket_list_projects` | optional `type`, `offset`, `limit` | `projects:read`; projects are scope-filtered |
-| `sourcebucket_get_project` | `project_id` | `projects:read` for that project |
-| `sourcebucket_create_project` | `name`, `type`; optional `slug`, `summary`, `description`, `icon`, `tags` | Same global create authorization as REST `projects:write` |
-| `sourcebucket_update_project` | `project_id` plus at least one editable metadata field | `projects:write` for that project; omitted fields remain unchanged |
-| `sourcebucket_list_releases` | `project_id`; optional `offset`, `limit` | `versions:read` for that project |
-| `sourcebucket_get_release` | `project_id`, `version_id` | `versions:read` for the release's actual project; both IDs must agree |
-| `sourcebucket_inspect_package` | `filename`, `file_base64` | Same global `projects:write` authorization as REST package inspection |
-| `sourcebucket_publish_release` | `project_id`, `version_number`, `mc_versions`, `loaders`, `filename`, `file_base64`; optional `name`, `channel`, `changelog` | `versions:write` for that project, normal shared release validation |
+| Tool                                 | Inputs                                                                                                                       | Existing permission                                                                |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `sourcebucket_workshop_capabilities` | `{}`                                                                                                                         | Any valid API key; returns only supported types, safe limits, and publishing rules |
+| `sourcebucket_list_projects`         | optional `type`, `offset`, `limit`                                                                                           | `projects:read`; projects are scope-filtered                                       |
+| `sourcebucket_get_project`           | `project_id`                                                                                                                 | `projects:read` for that project                                                   |
+| `sourcebucket_create_project`        | `name`, `type`; optional `slug`, `summary`, `description`, `icon`, `tags`                                                    | Same global create authorization as REST `projects:write`                          |
+| `sourcebucket_update_project`        | `project_id` plus at least one editable metadata field                                                                       | `projects:write` for that project; omitted fields remain unchanged                 |
+| `sourcebucket_list_releases`         | `project_id`; optional `offset`, `limit`                                                                                     | `versions:read` for that project                                                   |
+| `sourcebucket_get_release`           | `project_id`, `version_id`                                                                                                   | `versions:read` for the release's actual project; both IDs must agree              |
+| `sourcebucket_inspect_package`       | `filename`, `file_base64`                                                                                                    | Same global `projects:write` authorization as REST package inspection              |
+| `sourcebucket_publish_release`       | `project_id`, `version_number`, `mc_versions`, `loaders`, `filename`, `file_base64`; optional `name`, `channel`, `changelog` | `versions:write` for that project, normal shared release validation                |
 
 List results are `{ "items": [...], "offset": 0, "limit": 25, "next_offset": 25 }`; `next_offset` is omitted at the end. Default limit is 25; maximum is 100. Read current capabilities rather than assuming a project type is supported. Publishing uses administrator-selected default storage and does not let tools configure storage backends or credentials.
 
@@ -125,7 +134,7 @@ Then send a normal tool call using the prepared value:
 Business tools provide both MCP `structuredContent` and the same serialized JSON in a text content block. Success shape:
 
 ```json
-{"ok":true,"data":{"id":"created-resource-id"}}
+{ "ok": true, "data": { "id": "created-resource-id" } }
 ```
 
 Normal permission/validation/service failures return HTTP 200 MCP tool results with `isError: true` and:
@@ -141,6 +150,8 @@ Normal permission/validation/service failures return HTTP 200 MCP tool results w
   }
 }
 ```
+
+When the shared release service identifies the conflicting field, `error.detail_code` preserves `VERSION_EXISTS` or `FILENAME_EXISTS` alongside the stable `release_conflict` code. The message and suggestion then identify the release version or artifact filename specifically, so a client can ask for the correct iteration. No arbitrary internal backend fields are forwarded.
 
 Other stable business codes include `invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `upload_too_large`, `rate_limited`, and `unavailable`. HTTP authentication failures occur before protocol dispatch (401/403/429); clients must not interpret these as a successful tool call. Unknown tool names, invalid JSON-RPC, and schema-invalid arguments use the SDK's JSON-RPC errors.
 

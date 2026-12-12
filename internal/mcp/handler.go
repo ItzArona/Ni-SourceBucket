@@ -55,6 +55,7 @@ type Backend interface {
 
 type ToolError struct {
 	Code       string `json:"code"`
+	DetailCode string `json:"detail_code,omitempty"`
 	Message    string `json:"message"`
 	Retryable  bool   `json:"retryable"`
 	Suggestion string `json:"suggestion,omitempty"`

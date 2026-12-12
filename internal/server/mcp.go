@@ -240,6 +240,7 @@ func (w *mcpResponse) Write(value []byte) (int, error) {
 func mcpBusinessError(status int, encoded []byte, kind string) *protocol.ToolError {
 	var envelope struct {
 		Error string `json:"error"`
+		Code  string `json:"code"`
 	}
 	_ = json.Unmarshal(encoded, &envelope)
 	message := envelope.Error
@@ -270,6 +271,18 @@ func mcpBusinessError(status int, encoded []byte, kind string) *protocol.ToolErr
 		result.Code = "release_conflict"
 		result.Message = "This project's release version_number or filename already exists; existing releases are never overwritten."
 		result.Suggestion = "Increment release version_number and rename the output artifact when filename conflicts, then publish again. mc_versions can be reused across updates."
+		// Preserve the shared service's specific conflict without forwarding
+		// arbitrary internal error data into model-visible output.
+		switch envelope.Code {
+		case "VERSION_EXISTS":
+			result.DetailCode = envelope.Code
+			result.Message = "This project's release version_number already exists; existing releases are never overwritten."
+			result.Suggestion = "Increment release version_number, and rename the output artifact too if its filename already exists. mc_versions can be reused across updates."
+		case "FILENAME_EXISTS":
+			result.DetailCode = envelope.Code
+			result.Message = "This project's release filename already exists; existing files are never overwritten."
+			result.Suggestion = "Rename the output artifact and increment release version_number, then publish again. mc_versions can be reused across updates."
+		}
 	}
 	return result
 }
