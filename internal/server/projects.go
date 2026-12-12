@@ -476,6 +476,13 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 		fail(w, http.StatusBadRequest, "unsupported backend")
 		return
 	}
+	if !s.backendAvailable(backend) {
+		if fields["backend"] != "" {
+			fail(w, 400, "storage backend is not connected")
+			return
+		}
+		backend = "local"
+	}
 	id, err := newID()
 	if err != nil {
 		respondError(w, err)
@@ -493,6 +500,7 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 		fail(w, http.StatusBadGateway, "storage upload failed")
 		return
 	}
+	object, syncFailures := s.autoSyncUpload(r.Context(), object, filename, source, projectID, versionNumber)
 	version := domain.Version{ID: id, ProjectID: projectID, Name: name, VersionNumber: versionNumber, Channel: channel, Changelog: fields["changelog"], Filename: filename, Size: metadata.Size, SHA1: metadata.SHA1, SHA512: metadata.SHA512, Loaders: loaders, MCVersions: mcVersions, Metadata: metadata, Storage: object, Backend: object.Backend}
 	published, err := s.repo.PublishVersion(r.Context(), version)
 	if err != nil {
@@ -500,6 +508,8 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 		releaseError(w, err)
 		return
 	}
+	published.StorageBackends = object.Backends()
+	published.SyncFailures = syncFailures
 	success(w, http.StatusCreated, published)
 }
 
@@ -784,16 +794,13 @@ func (s *Server) streamVersion(w http.ResponseWriter, r *http.Request, version d
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
 	}
-	reader, size, err := s.blobs.Open(r.Context(), version.Storage)
+	reader, size, backend, err := s.openVersion(r.Context(), version)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "storage download failed")
 		return
 	}
 	defer reader.Close()
-	if size < 0 || size != version.Size {
-		fail(w, http.StatusBadGateway, "storage size mismatch")
-		return
-	}
+	w.Header().Set("X-Storage-Backend", backend)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": version.Filename}))
 	w.Header().Set("Cache-Control", "private, no-transform")
@@ -902,6 +909,11 @@ func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, part
 				return
 			}
 			action = "versions:write"
+		case "sync":
+			if !method(w, r, http.MethodPost) {
+				return
+			}
+			action = "versions:write"
 		default:
 			fail(w, http.StatusNotFound, "not found")
 			return
@@ -933,6 +945,10 @@ func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, part
 	if len(parts) == 5 {
 		if parts[4] == "download" {
 			s.download(w, r, version)
+			return
+		}
+		if parts[4] == "sync" {
+			s.syncVersion(w, r, version)
 			return
 		}
 		// Publish the existing row through the service: repeated confirmation is

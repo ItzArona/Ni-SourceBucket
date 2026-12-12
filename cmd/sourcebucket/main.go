@@ -114,6 +114,13 @@ func newApplication(ctx context.Context, cfg *config.Config, ui http.Handler) (_
 	if err := blobs.SetGitHub(github); err != nil {
 		return nil, fmt.Errorf("configure GitHub storage: %w", err)
 	}
+	cnb, err := service.CNBCredentials(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("restore CNB credentials: %w", err)
+	}
+	if err := blobs.SetCNB(cnb); err != nil {
+		return nil, fmt.Errorf("configure CNB storage: %w", err)
+	}
 	boundary, err := cloudflare.NewBoundary(cfg.Runtime())
 	if err != nil {
 		return nil, fmt.Errorf("configure request boundary: %w", err)

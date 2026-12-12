@@ -39,6 +39,13 @@ func WithManagement(settings SettingsStore, github GitHubManager, boundary *clou
 }
 
 func (s *Server) managementRoute(w http.ResponseWriter, r *http.Request) {
+	// Provider names are safe for authenticated publishers; credentials stay admin-only.
+	if r.URL.Path == "/api/v1/settings/storage" {
+		if _, _, ok := s.authorize(w, r, "", ""); ok {
+			s.storageOptions(w, r)
+		}
+		return
+	}
 	if _, _, ok := s.authorize(w, r, "settings:manage", ""); !ok {
 		return
 	}
@@ -48,6 +55,8 @@ func (s *Server) managementRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	m := s.management
 	switch r.URL.Path {
+	case "/api/v1/settings/cnb", "/api/v1/settings/cnb/test":
+		s.cnbSettingsRoute(w, r)
 	case "/api/v1/settings/runtime":
 		switch r.Method {
 		case http.MethodGet:
@@ -157,6 +166,8 @@ func (s *Server) saveRuntime(w http.ResponseWriter, r *http.Request) {
 		CFAccessRequireMail *bool   `json:"cf_access_require_email"`
 		CFAccessTeamDomain  *string `json:"cf_access_team_domain"`
 		CFAccessAudience    *string `json:"cf_access_audience"`
+		DownloadPriority    *string `json:"download_priority"`
+		AutoSync            *string `json:"auto_sync"`
 	}
 	if !decodeJSON(w, r, &update) {
 		return
@@ -187,6 +198,17 @@ func (s *Server) saveRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	if update.CFAccessAudience != nil {
 		input.CFAccessAudience = *update.CFAccessAudience
+	}
+	input.DownloadPriority, input.AutoSync = current.DownloadPriority, current.AutoSync
+	if update.DownloadPriority != nil {
+		input.DownloadPriority = *update.DownloadPriority
+	}
+	if update.AutoSync != nil {
+		input.AutoSync = *update.AutoSync
+	}
+	if provider, ok := s.blobs.(backendAvailability); ok && !provider.BackendAvailable(input.DefaultStorage) {
+		fail(w, 400, "storage backend is not connected")
+		return
 	}
 	if config.ValidateRuntime(input) != nil {
 		fail(w, 400, "invalid runtime configuration")
@@ -276,6 +298,6 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request) {
 func safeGitHub(value domain.GitHubConfig) map[string]any {
 	return map[string]any{"auth_mode": value.AuthMode, "repo": value.Repo, "branch": value.Branch, "app_id": value.AppID, "installation_id": value.InstallationID, "token_configured": value.Token != "", "private_key_configured": value.PrivateKey != ""}
 }
-func managementPath(path string) bool {
+func managementPath(path string) bool {
 	return strings.HasPrefix(path, "/api/v1/settings/")
 }
