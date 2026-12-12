@@ -25,7 +25,8 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { api, clearCredentials, setCsrfToken } from "./api";
+import { api, setCsrfToken } from "./api";
+import { logoutSession } from "./sessionRecovery";
 import { PixelLogo } from "./Logo";
 import { ThemeSwitch } from "./theme";
 import type { SessionStatus } from "./types";
@@ -338,9 +339,7 @@ function Shell() {
             onClick={async () => {
               setBusy(true);
               try {
-                await api.logout();
-                clearCredentials();
-                refresh();
+                await logoutSession(refresh);
               } catch (error) {
                 setError(error);
                 setBusy(false);
