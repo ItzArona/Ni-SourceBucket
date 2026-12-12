@@ -20,8 +20,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   Box,
+  ChevronDown,
   ChevronRight,
-  Cloud,
   FolderOpen,
   GitBranch as Github,
   KeyRound,
@@ -39,6 +39,8 @@ import { PixelLogo } from "./Logo";
 import { ThemeSwitch } from "./theme";
 import type { SessionStatus } from "./types";
 import { passwordError } from "./security";
+import { CredentialRecovery } from "./components/CredentialRecovery";
+import { safeImageSource } from "./profile";
 import {
   comma,
   date,
@@ -255,6 +257,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [showRecovery, setShowRecovery] = useState(false);
   if (status.authenticated) return <Navigate to="/app" replace />;
   if (setup && status.initialized) return <Navigate to="/login" replace />;
   if (!setup && !status.initialized) return <Navigate to="/setup" replace />;
@@ -369,6 +372,24 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
               <ArrowRight size={17} />
             </Submit>
           </form>
+          {!setup && (
+            <div className={`auth-recovery ${showRecovery ? "is-open" : ""}`}>
+              <button
+                type="button"
+                className="auth-recovery-trigger"
+                aria-expanded={showRecovery}
+                onClick={() => setShowRecovery((prev) => !prev)}
+              >
+                <span>忘记管理员密码？通过 .env 覆盖重置</span>
+                <ChevronDown size={15} />
+              </button>
+              {showRecovery && (
+                <div className="auth-recovery-panel">
+                  <CredentialRecovery />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </main>
     </div>
@@ -454,10 +475,22 @@ function Shell() {
         </div>
         <div className="sidebar-bottom">
           <div className="avatar">
-            {(status.user?.username || "管").slice(0, 1).toUpperCase()}
+            {safeImageSource(status.user?.avatar) ? (
+              <img
+                className="sidebar-avatar-img"
+                src={safeImageSource(status.user?.avatar)}
+                alt=""
+              />
+            ) : (
+              (status.user?.display_name || status.user?.username || "管")
+                .slice(0, 1)
+                .toUpperCase()
+            )}
           </div>
           <div>
-            <strong>{status.user?.username || "管理员"}</strong>
+            <strong>
+              {status.user?.display_name || status.user?.username || "管理员"}
+            </strong>
             <small>工坊管理员</small>
           </div>
           <button
@@ -639,7 +672,15 @@ function DashboardPage() {
                         to={`/app/projects/${encodeURIComponent(p.id)}`}
                       >
                         <span className={`project-glyph ${p.type}`}>
-                          <Box size={23} />
+                          {p.icon ? (
+                            <img
+                              className="project-row-icon"
+                              src={p.icon}
+                              alt=""
+                            />
+                          ) : (
+                            <Box size={23} />
+                          )}
                         </span>
                         <div>
                           <strong>{p.name}</strong>
@@ -677,11 +718,11 @@ function DashboardPage() {
           </div>
           <ArrowUpRight size={17} />
         </Link>
-        <Link to="/app/settings/cloudflared">
-          <Cloud size={20} />
+        <Link to="/app/settings">
+          <Settings size={20} />
           <div>
-            <strong>检查访问边界</strong>
-            <span>Cloudflared 与可信代理</span>
+            <strong>调整工坊配置</strong>
+            <span>管理公共地址与默认存储</span>
           </div>
           <ArrowUpRight size={17} />
         </Link>

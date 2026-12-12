@@ -8,7 +8,6 @@ import {
 import {
   ArrowDownToLine,
   ArrowUpRight,
-  Box,
   Download,
   Layers,
   Link2,
@@ -20,9 +19,26 @@ import {
 import { api } from "../api";
 import type { Project, ProjectInput, ProjectType, Version } from "../types";
 import {
+  aggregateCompatibility,
+  matchesCompatibility,
+  parseCompatibilityList,
+} from "../compatibility";
+import { useSession } from "../App";
+import type { ArchiveInspection } from "../archive";
+import { ArchiveInspector } from "../components/ArchiveInspector";
+import {
+  CompatibilityFields,
+  type CompatibilityDraft,
+} from "../components/CompatibilityFields";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { ProjectIconPicker } from "../components/ProjectIconPicker";
+import { ReleaseEditModal } from "../components/ReleaseEditModal";
+import { CompatibilitySummary } from "../components/CompatibilitySummary";
+import {
   backendNames,
   bytes,
   comma,
+  CustomSelect,
   date,
   Empty,
   ErrorBox,
@@ -49,18 +65,31 @@ export function ProjectForm({
   onSaved: (p: Project) => void;
   onClose: () => void;
 }) {
+  const { status } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [draft, setDraft] = useState({
+    name: project?.name ?? "",
+    slug: project?.slug ?? "",
+    summary: project?.summary ?? "",
+    description: project?.description ?? "",
+    type: project?.type ?? ("mod" as ProjectType),
+    icon: project?.icon ?? "",
+  });
+  const [compatibility, setCompatibility] = useState<CompatibilityDraft>({
+    gameVersions: project?.mc_versions?.join("\n") ?? "",
+    loaders: project?.loaders?.join(", ") ?? "",
+  });
+  const [metadata, setMetadata] = useState<ArchiveInspection | null>(null);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     const body: ProjectInput = {
-      name: text(form, "name"),
-      slug: text(form, "slug"),
-      summary: text(form, "summary"),
-      description: text(form, "description"),
-      type: text(form, "type") as ProjectType,
+      ...draft,
       tags: split(form.get("tags")),
+      mc_versions: parseCompatibilityList(compatibility.gameVersions),
+      loaders: parseCompatibilityList(compatibility.loaders),
     };
     setBusy(true);
     setError(null);
@@ -76,16 +105,63 @@ export function ProjectForm({
       setBusy(false);
     }
   }
+  function applyInspection(result: ArchiveInspection) {
+    setMetadata(result);
+    setDraft((current) => ({
+      ...current,
+      name: result.name || current.name,
+      slug: result.slug || current.slug,
+      summary: result.summary || current.summary,
+      description: result.description || current.description,
+      type: Object.hasOwn(typeNames, result.type)
+        ? (result.type as ProjectType)
+        : current.type,
+      icon: result.icon || current.icon,
+    }));
+    setCompatibility({
+      gameVersions: result.mc_versions?.join("\n") ?? "",
+      loaders: result.loaders?.join(", ") ?? "",
+    });
+  }
   return (
-    <Modal title={project ? "整理项目资料" : "新建项目档案"} onClose={onClose}>
+    <Modal
+      title={project ? "整理项目资料" : "新建项目档案"}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
       <form className="form-stack" onSubmit={submit}>
+        <ArchiveInspector
+          onApply={applyInspection}
+          maxBytes={status.max_upload_bytes}
+          disabled={busy}
+        />
+        <CompatibilityFields
+          value={compatibility}
+          onChange={setCompatibility}
+          metadata={metadata ?? undefined}
+          disabled={busy}
+          scope="project"
+        />
+        <ProjectIconPicker
+          value={draft.icon}
+          type={draft.type}
+          onChange={(icon) => setDraft((current) => ({ ...current, icon }))}
+          disabled={busy}
+        />
         <div className="form-grid">
           <Field label="项目名称">
             <input
               name="name"
               required
               maxLength={120}
-              defaultValue={project?.name}
+              value={draft.name}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  name: event.target.value,
+                }))
+              }
               placeholder="给你的作品一个名字"
             />
           </Field>
@@ -95,32 +171,56 @@ export function ProjectForm({
               required
               pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
               maxLength={80}
-              defaultValue={project?.slug}
+              value={draft.slug}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  slug: event.target.value,
+                }))
+              }
               placeholder="my-workshop-project"
             />
           </Field>
         </div>
         <Field label="资源类型">
-          <select name="type" defaultValue={project?.type ?? "mod"}>
-            {Object.entries(typeNames).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            name="type"
+            ariaLabel="资源类型"
+            value={draft.type}
+            onChange={(type) =>
+              setDraft((current) => ({ ...current, type: type as ProjectType }))
+            }
+            options={Object.entries(typeNames).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+            disabled={busy}
+          />
         </Field>
         <Field label="一句话简介">
           <input
             name="summary"
             maxLength={300}
-            defaultValue={project?.summary}
+            value={draft.summary}
+            onChange={(event) =>
+              setDraft((current) => ({
+                ...current,
+                summary: event.target.value,
+              }))
+            }
             placeholder="它给世界带来什么？"
           />
         </Field>
         <Field label="项目说明">
           <textarea
             name="description"
-            defaultValue={project?.description}
+            value={draft.description}
+            onChange={(event) =>
+              setDraft((current) => ({
+                ...current,
+                description: event.target.value,
+              }))
+            }
             maxLength={20000}
             placeholder="介绍使用方式、兼容条件，或创作的缘由。"
           />
@@ -149,6 +249,7 @@ export function Projects() {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [gameFilter, setGameFilter] = useState("");
   const [creating, setCreating] = useState(params.get("new") === "1");
   const navigate = useNavigate();
   const close = () => {
@@ -159,6 +260,16 @@ export function Projects() {
     state.data?.filter(
       (p) =>
         (filter === "all" || p.type === filter) &&
+        matchesCompatibility(
+          aggregateCompatibility([
+            p,
+            {
+              mc_versions: p.aggregate_mc_versions ?? [],
+              loaders: p.aggregate_loaders ?? [],
+            },
+          ]),
+          gameFilter
+        ) &&
         `${p.name} ${p.slug} ${p.summary} ${p.tags?.join(" ") ?? ""}`
           .toLocaleLowerCase()
           .includes(query.toLocaleLowerCase())
@@ -184,6 +295,15 @@ export function Projects() {
             placeholder="搜索名称、标签或标识…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <div className="search">
+          <Search size={16} />
+          <input
+            aria-label="筛选项目游戏兼容性"
+            placeholder="Minecraft 游戏版本 / 平台声明…"
+            value={gameFilter}
+            onChange={(event) => setGameFilter(event.target.value)}
           />
         </div>
         <div className="filter-tabs" role="group" aria-label="资源类型筛选">
@@ -220,6 +340,7 @@ export function Projects() {
                   onClick={() => {
                     setQuery("");
                     setFilter("all");
+                    setGameFilter("");
                   }}
                 >
                   清除筛选
@@ -236,8 +357,8 @@ export function Projects() {
             }
           >
             {state.data?.length
-              ? "试试其他关键词，或切换资源类型。"
-              : "模组、整合包、资源包与光影，都可以拥有自己的版本记录。"}
+              ? "试试其他关键词或声明文本。兼容范围不会自动展开；未声明不等于支持所有版本。"
+              : "模组、整合包、数据包、资源包与光影，都可以拥有自己的版本记录。"}
           </Empty>
         </div>
       ) : (
@@ -256,15 +377,25 @@ export function Projects() {
                   to={`/app/projects/${encodeURIComponent(project.id)}`}
                 >
                   <div className="project-card-top">
-                    <span className={`project-glyph ${project.type}`}>
-                      <Box size={24} strokeWidth={1.3} />
-                    </span>
+                    <ProjectIcon
+                      icon={project.icon}
+                      type={project.type}
+                      name={project.name}
+                    />
                     <span className="tag">
                       {typeNames[project.type] ?? project.type}
                     </span>
                   </div>
                   <h3>{project.name}</h3>
                   <p>{project.summary || "这份档案还没有一句话简介。"}</p>
+                  <CompatibilitySummary value={project} scope="project" />
+                  <CompatibilitySummary
+                    value={{
+                      mc_versions: project.aggregate_mc_versions ?? [],
+                      loaders: project.aggregate_loaders ?? [],
+                    }}
+                    scope="aggregate"
+                  />
                   <div className="card-meta">
                     <span>
                       <Layers size={12} />
@@ -301,25 +432,49 @@ export function ProjectDetail() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [sharing, setSharing] = useState<Version | null>(null);
+  const [releaseEditing, setReleaseEditing] = useState<Version | null>(null);
+  const [gameFilter, setGameFilter] = useState("");
   if (state.loading) return <Loading />;
   if (state.error || !state.data)
     return <ErrorBox error={state.error} retry={state.reload} />;
   const { project, versions } = state.data;
+  const aggregate = {
+    mc_versions:
+      project.aggregate_mc_versions ??
+      aggregateCompatibility(versions ?? []).mc_versions,
+    loaders:
+      project.aggregate_loaders ??
+      aggregateCompatibility(versions ?? []).loaders,
+  };
+  const visibleVersions = (versions ?? []).filter((version) =>
+    matchesCompatibility(
+      {
+        mc_versions: version.mc_versions ?? [],
+        loaders: version.loaders ?? [],
+      },
+      gameFilter
+    )
+  );
   return (
     <>
       <Link className="back-link" to="/app/projects">
         ← 返回项目档案
       </Link>
       <div className="detail-hero">
-        <span className={`project-glyph ${project.type}`}>
-          <Box strokeWidth={1.3} />
-        </span>
+        <ProjectIcon
+          icon={project.icon}
+          type={project.type}
+          name={project.name}
+          size={32}
+        />
         <div className="detail-copy">
           <span className="eyebrow">
             {typeNames[project.type] ?? project.type} / {project.slug}
           </span>
           <h1>{project.name}</h1>
           <p>{project.summary || "尚未填写项目简介。"}</p>
+          <CompatibilitySummary value={project} scope="project" />
+          <CompatibilitySummary value={aggregate} scope="aggregate" />
           <div className="tag-list">
             {project.tags?.map((tag) => (
               <span className="tag" key={tag}>
@@ -353,6 +508,20 @@ export function ProjectDetail() {
                 发布版本
               </Link>
             </div>
+            <div className="panel-body compatibility-filter">
+              <label htmlFor="release-compatibility-filter">
+                筛选 Minecraft 游戏版本 / 平台
+              </label>
+              <input
+                id="release-compatibility-filter"
+                value={gameFilter}
+                onChange={(event) => setGameFilter(event.target.value)}
+                placeholder="按声明文本筛选，例如 1.21 或 fabric"
+              />
+              <small className="muted">
+                仅匹配声明文字，不推断范围是否包含某个游戏版本。
+              </small>
+            </div>
             {!versions?.length ? (
               <Empty
                 title="还没有发布的版本。"
@@ -368,31 +537,34 @@ export function ProjectDetail() {
               >
                 上传文件后会自动解析版本元数据。
               </Empty>
+            ) : visibleVersions.length === 0 ? (
+              <Empty
+                title="没有匹配的游戏版本声明。"
+                action={
+                  <button
+                    className="button secondary"
+                    onClick={() => setGameFilter("")}
+                  >
+                    清除兼容性筛选
+                  </button>
+                }
+              >
+                筛选只匹配声明文字；兼容范围不会自动展开，未声明的版本也不会被当作支持所有游戏版本。
+              </Empty>
             ) : (
-              [...versions]
+              [...visibleVersions]
                 .sort((a, b) => b.created_at - a.created_at)
                 .map((version) => (
                   <article className="version-item" key={version.id}>
                     <div className="version-title">
                       <h3>{version.name || version.version_number}</h3>
                       <span className="tag green">
-                        {version.version_number}
+                        发布 {version.version_number}
                       </span>
                       <span className="tag">{version.channel}</span>
                     </div>
                     <p>{version.changelog || "这个版本没有填写更新说明。"}</p>
-                    <div className="tag-list">
-                      {version.mc_versions?.map((mc) => (
-                        <span className="tag" key={mc}>
-                          MC {mc}
-                        </span>
-                      ))}
-                      {version.loaders?.map((loader) => (
-                        <span className="tag" key={loader}>
-                          {loader}
-                        </span>
-                      ))}
-                    </div>
+                    <CompatibilitySummary value={version} />
                     <div className="version-bottom">
                       <div className="version-meta">
                         <span>{date(version.created_at)}</span>
@@ -402,6 +574,13 @@ export function ProjectDetail() {
                         </span>
                       </div>
                       <div className="version-actions">
+                        <button
+                          className="button subtle"
+                          onClick={() => setReleaseEditing(version)}
+                        >
+                          <Pencil size={13} />
+                          编辑兼容性与资料
+                        </button>
                         <button
                           className="button subtle"
                           onClick={() => setSharing(version)}
@@ -520,6 +699,17 @@ export function ProjectDetail() {
             </button>
           </div>
         </Modal>
+      )}
+      {releaseEditing && (
+        <ReleaseEditModal
+          projectId={project.id}
+          version={releaseEditing}
+          onClose={() => setReleaseEditing(null)}
+          onSaved={() => {
+            setReleaseEditing(null);
+            state.reload();
+          }}
+        />
       )}
       {sharing && (
         <SharePanel
