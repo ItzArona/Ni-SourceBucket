@@ -242,7 +242,9 @@ def browser_checks(runtime, username, password, project, fixture, channel, artif
             page.wait_for_load_state("networkidle")
             page.locator('input[type="file"]').set_input_files(str(fixture))
             page.locator('input[name="version_number"]').fill("browser-1.0")
-            page.locator('select[name="backend"]').select_option("local")
+            page.get_by_role("button", name="\u5b58\u50a8\u540e\u7aef", exact=True).click()
+            page.get_by_role("option", name="\u672c\u5730\u52a0\u5bc6\u5b58\u50a8", exact=True).click()
+            expect(page.locator('input[type="hidden"][name="backend"]')).to_have_value("local")
             version_url = runtime.base + "/api/v1/projects/" + browser_project["id"] + "/versions"
             with page.expect_response(lambda response: response.url == version_url and response.request.method == "POST") as uploaded:
                 page.locator('button[type="submit"]').click()
