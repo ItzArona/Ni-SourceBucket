@@ -57,12 +57,15 @@ describe("shared custom controls", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  it("presents credential recovery as one disclosure without a textbox or nested code panel", () => {
+  it("presents standalone recovery instructions without another disclosure or form", () => {
     const html = renderToStaticMarkup(<CredentialRecovery />);
-    expect(html.match(/class="disclosure-trigger"/g)).toHaveLength(1);
+    expect(html).toContain("重置密码首先需要服务器控制能力");
     expect(html).toContain("NSB_RESET_ADMIN_PASS");
     expect(html).toContain("NSB_RESET_ADMIN_USER");
-    expect(html).not.toMatch(/<(details|summary|input|textarea|pre)\b/);
+    expect(html).not.toMatch(/<(details|summary|input|textarea|pre|button)\b/);
+    expect(html).not.toContain("disclosure-trigger");
+    expect(html).not.toContain("网页不接收");
+    expect(html).not.toContain("不会删除项目文件");
   });
 
   it("places the requested notice icon outside the text flow without a duplicate icon", () => {
@@ -75,14 +78,17 @@ describe("shared custom controls", () => {
     expect(html).toContain("lucide-shield-check");
   });
 
-  it("uses the same icon and content structure for error messages", () => {
+  it("announces only the real translated error without a heading or automatic login link", () => {
     const html = renderToStaticMarkup(
-      <ErrorBox error={new Error("Failure")} />
+      <ErrorBox error={new Error("invalid credentials")} />
     );
-    expect(html).toContain('role="alert"');
+    expect(html).toContain('role="alert" aria-atomic="true"');
     expect(html).toContain('class="notice-icon" aria-hidden="true"');
-    expect(html).toContain('class="notice-content"');
-    expect(html).toContain("Failure");
+    expect(html).toContain('class="notice-content">身份信息无效</div>');
+    expect(html).not.toContain("<strong");
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("重新登录");
+    expect(html).not.toContain("这次没有顺利完成");
   });
 
   it("keeps a labelled hidden archive input behind the custom upload surface", () => {
