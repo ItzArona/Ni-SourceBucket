@@ -159,7 +159,7 @@ func routeHandler(api, ui http.Handler) http.Handler {
 		first, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		lower := strings.ToLower(first)
 		switch lower {
-		case "api", "healthz", "bootstrap":
+		case "api", "healthz", "bootstrap", "mcp":
 			if first != lower || (lower != "api" && r.URL.Path != "/"+lower) {
 				http.NotFound(w, r)
 				return

@@ -29,6 +29,7 @@ type Server struct {
 	management   *management
 	capabilities *SecurityAdapter
 	loginLimits  *loginLimiter
+	mcp          http.Handler
 }
 
 type Option func(*Server)
@@ -41,6 +42,7 @@ func New(cfg *config.Config, auth AuthService, options ...Option) *Server {
 	for _, option := range options {
 		option(s)
 	}
+	s.mcp = s.newMCPHandler()
 	return s
 }
 
@@ -49,6 +51,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("CDN-Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	path := r.URL.Path
+	if path == "/mcp" {
+		s.mcpRoute(w, r)
+		return
+	}
 	if len(r.URL.RequestURI()) > 4096 {
 		fail(w, http.StatusRequestURITooLong, "request URI too long")
 		return
@@ -57,11 +64,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid request path")
 		return
 	}
+
 	if r.Method == http.MethodTrace || r.Method == http.MethodConnect {
 		fail(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	path := r.URL.Path
 	if capabilitiesPath(path) {
 		s.capabilitiesRoute(w, r)
 		return
