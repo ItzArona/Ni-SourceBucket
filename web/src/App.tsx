@@ -20,8 +20,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   Box,
+  ChevronDown,
   ChevronRight,
-  Cloud,
   FolderOpen,
   GitBranch as Github,
   KeyRound,
@@ -255,6 +255,7 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [showRecovery, setShowRecovery] = useState(false);
   if (status.authenticated) return <Navigate to="/app" replace />;
   if (setup && status.initialized) return <Navigate to="/login" replace />;
   if (!setup && !status.initialized) return <Navigate to="/setup" replace />;
@@ -369,6 +370,42 @@ function AuthPage({ setup = false }: { setup?: boolean }) {
               <ArrowRight size={17} />
             </Submit>
           </form>
+          {!setup && (
+            <div className={`auth-recovery ${showRecovery ? "is-open" : ""}`}>
+              <button
+                type="button"
+                className="auth-recovery-trigger"
+                aria-expanded={showRecovery}
+                onClick={() => setShowRecovery((prev) => !prev)}
+              >
+                <span>忘记管理员密码？通过 .env 覆盖重置</span>
+                <ChevronDown size={15} />
+              </button>
+              {showRecovery && (
+                <div className="auth-recovery-panel">
+                  <p>
+                    如果忘记当前管理员账号或密码，可在服务端 <code>.env</code>{" "}
+                    配置文件中预设管理员凭据，重启服务后将自动覆盖当前管理员账号与密码（并立即失效旧会话）：
+                  </p>
+                  <pre className="recovery-code">{`NSB_INIT_ADMIN_USER=新的管理员用户名\nNSB_INIT_ADMIN_PASS=新的强密码（至少 12 位）`}</pre>
+                  <ol className="auth-recovery-steps">
+                    <li>
+                      在服务端 <code>.env</code>（或进程环境变量）中同时填写{" "}
+                      <code>NSB_INIT_ADMIN_USER</code> 与{" "}
+                      <code>NSB_INIT_ADMIN_PASS</code>。
+                    </li>
+                    <li>
+                      重启 Ni-SourceBucket 服务，新凭据将覆盖原管理员账户。
+                    </li>
+                    <li>
+                      使用新账号密码登录成功后，请及时删除 <code>.env</code>{" "}
+                      中的明文凭据以保障安全。
+                    </li>
+                  </ol>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </main>
     </div>
@@ -454,10 +491,22 @@ function Shell() {
         </div>
         <div className="sidebar-bottom">
           <div className="avatar">
-            {(status.user?.username || "管").slice(0, 1).toUpperCase()}
+            {status.user?.avatar || status.user?.avatar_url ? (
+              <img
+                className="sidebar-avatar-img"
+                src={status.user.avatar || status.user.avatar_url}
+                alt=""
+              />
+            ) : (
+              (status.user?.display_name || status.user?.username || "管")
+                .slice(0, 1)
+                .toUpperCase()
+            )}
           </div>
           <div>
-            <strong>{status.user?.username || "管理员"}</strong>
+            <strong>
+              {status.user?.display_name || status.user?.username || "管理员"}
+            </strong>
             <small>工坊管理员</small>
           </div>
           <button
@@ -639,7 +688,15 @@ function DashboardPage() {
                         to={`/app/projects/${encodeURIComponent(p.id)}`}
                       >
                         <span className={`project-glyph ${p.type}`}>
-                          <Box size={23} />
+                          {p.icon ? (
+                            <img
+                              className="project-row-icon"
+                              src={p.icon}
+                              alt=""
+                            />
+                          ) : (
+                            <Box size={23} />
+                          )}
                         </span>
                         <div>
                           <strong>{p.name}</strong>
@@ -677,11 +734,11 @@ function DashboardPage() {
           </div>
           <ArrowUpRight size={17} />
         </Link>
-        <Link to="/app/settings/cloudflared">
-          <Cloud size={20} />
+        <Link to="/app/settings">
+          <Settings size={20} />
           <div>
-            <strong>检查访问边界</strong>
-            <span>Cloudflared 与可信代理</span>
+            <strong>调整工坊配置</strong>
+            <span>管理公共地址与默认存储</span>
           </div>
           <ArrowUpRight size={17} />
         </Link>

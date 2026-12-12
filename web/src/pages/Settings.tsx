@@ -1,28 +1,81 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Cloud,
-  GitBranch as Github,
-  RefreshCw,
-  Settings,
-  ShieldCheck,
-} from "lucide-react";
+import { GitBranch as Github, Lock, Settings, ShieldCheck } from "lucide-react";
 import { api } from "../api";
 import type { GitHubSettings, RuntimeSettings } from "../types";
 import {
   backendNames,
+  CustomSelect,
   ErrorBox,
   Field,
   Heading,
   Loading,
   Notice,
   Submit,
-  split,
   text,
   useLoad,
+  type SelectOption,
 } from "../ui";
+
+const storageGuides: Array<{
+  key: RuntimeSettings["default_storage"];
+  name: string;
+  privacy: string;
+  tone: "high" | "medium";
+  limitation: string;
+}> = [
+  {
+    key: "local",
+    name: "本地加密存储",
+    privacy: "隐私最高 · 仅本机留存",
+    tone: "high",
+    limitation:
+      "受服务器本地磁盘容量与出口带宽限制，无跨节点自动冗余，需自行定期备份数据目录与数据库。",
+  },
+  {
+    key: "github_release",
+    name: "GitHub Release",
+    privacy: "隐私高 · 仅私有仓库访问",
+    tone: "high",
+    limitation:
+      "依赖已初始化的私有可写仓库；单文件受应用上传上限及 GitHub Release 服务与 API 速率限制。",
+  },
+  {
+    key: "github_contents",
+    name: "GitHub Contents",
+    privacy: "隐私高 · 仅私有仓库访问",
+    tone: "high",
+    limitation:
+      "单对象上限 10 MiB，不适合大型整合包；频繁写入会持续增加仓库 Git 历史体积。",
+  },
+  {
+    key: "github_gist",
+    name: "GitHub Gist",
+    privacy: "隐私中 · 未公开列表 + AES-256-GCM 加密",
+    tone: "medium",
+    limitation:
+      "Secret Gist 仅未公开列表而非严格私有；加密前单文件上限 512 KiB，仅支持具 Gist 权限的 PAT（不支持 GitHub App），丢失主密钥将无法解密。",
+  },
+];
+
+const githubAuthGuides: Array<{
+  name: string;
+  badge: string;
+  limitation: string;
+}> = [
+  {
+    name: "Personal Access Token (PAT)",
+    badge: "适合个人工坊",
+    limitation:
+      "绑定个人 GitHub 账号，换号或吊销需重新签发；Fine-grained PAT 存在有效期需定期轮换；仅授仓库 Contents 权限时无法写入 Gist（需额外开启 Gist 权限），且共享个人 API 速率配额。",
+  },
+  {
+    name: "GitHub App",
+    badge: "独立授权边界",
+    limitation:
+      "安装令牌不支持 GitHub Gist 存储后端；配置流程相对复杂（需提供 App ID、Installation ID 与至少 2048 位未加密 RSA PEM 私钥）；仅能访问已显式安装授权的私有仓库。",
+  },
+];
 
 export function SettingsPage() {
   return (
@@ -30,7 +83,7 @@ export function SettingsPage() {
       <Heading
         eyebrow="WORKSHOP / SETTINGS"
         title="把工坊，调整到刚刚好。"
-        description="管理基础地址、存储后端与网络访问配置。"
+        description="管理工坊基础地址、默认存储后端与 GitHub 存储连接。"
       />
       <nav className="settings-tabs" aria-label="设置分类">
         <NavLink to="/app/settings" end>
@@ -41,15 +94,10 @@ export function SettingsPage() {
           <Github size={15} />
           GitHub 存储
         </NavLink>
-        <NavLink to="/app/settings/cloudflared">
-          <Cloud size={15} />
-          Cloudflared
-        </NavLink>
       </nav>
       <Routes>
         <Route index element={<RuntimeForm />} />
         <Route path="github" element={<GithubForm />} />
-        <Route path="cloudflared" element={<RuntimeForm cloud />} />
         <Route
           path="*"
           element={<Notice>没有这个设置分类，请从上方选择。</Notice>}
@@ -58,7 +106,7 @@ export function SettingsPage() {
     </>
   );
 }
-function RuntimeForm({ cloud = false }: { cloud?: boolean }) {
+function RuntimeForm() {
   const state = useLoad(() => api.runtime());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -67,23 +115,14 @@ function RuntimeForm({ cloud = false }: { cloud?: boolean }) {
     event.preventDefault();
     if (!state.data) return;
     const form = new FormData(event.currentTarget);
-    const body: RuntimeSettings = cloud
-      ? {
-          ...state.data,
-          trusted_proxies: split(form.get("trusted_proxies")),
-          cf_require_tunnel: form.has("cf_require_tunnel"),
-          cf_access_require_email: form.has("cf_access_require_email"),
-          cf_access_team_domain: text(form, "cf_access_team_domain"),
-          cf_access_audience: text(form, "cf_access_audience"),
-        }
-      : {
-          ...state.data,
-          public_url: text(form, "public_url"),
-          default_storage: text(
-            form,
-            "default_storage"
-          ) as RuntimeSettings["default_storage"],
-        };
+    const body: RuntimeSettings = {
+      ...state.data,
+      public_url: text(form, "public_url"),
+      default_storage: text(
+        form,
+        "default_storage"
+      ) as RuntimeSettings["default_storage"],
+    };
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -105,93 +144,66 @@ function RuntimeForm({ cloud = false }: { cloud?: boolean }) {
       </>
     );
   const config = state.data;
+  const storageOptions: SelectOption[] = storageGuides.map((item) => ({
+    value: item.key,
+    label: backendNames[item.key] || item.name,
+    hint: item.privacy,
+  }));
   return (
     <>
+      {/* [INTEGRATION] Render <AdminProfileSettings /> here after merging frontend-features */}
       <div className="settings-layout">
         <div className="settings-description">
-          <h3>{cloud ? "访问边界" : "工坊基础配置"}</h3>
+          <h3>工坊基础配置</h3>
           <p>
-            {cloud
-              ? "只有可信代理能够提供真实客户端信息。开启强制 Tunnel 前，请先确认反向代理链路与 HTTPS 正常。"
-              : "公共地址用于构造服务器签发的分享链接。默认存储决定新版本文件的归档位置。"}
+            公共地址用于构造服务器签发的分享链接；默认存储决定新版本文件的归档位置。各存储方式的隐私程度与局限性如下：
           </p>
+          <div className="mode-guide-list">
+            {storageGuides.map((item) => (
+              <div className="mode-guide-item" key={item.key}>
+                <div className="mode-guide-head">
+                  <strong>{item.name}</strong>
+                  <span className={`privacy-badge ${item.tone}`}>
+                    <Lock size={10} />
+                    {item.privacy}
+                  </span>
+                </div>
+                <div className="mode-guide-body">
+                  <strong>局限性：</strong>
+                  {item.limitation}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
         <form className="settings-form form-stack" onSubmit={submit}>
-          {!cloud ? (
-            <>
-              <Field
-                label="工坊公共地址"
-                hint="完整 HTTP(S) 源地址，不含路径、查询参数或账号信息。"
-              >
-                <input
-                  name="public_url"
-                  type="url"
-                  required
-                  defaultValue={config.public_url}
-                />
-              </Field>
-              <Field label="默认存储">
-                <select
-                  name="default_storage"
-                  defaultValue={config.default_storage}
-                >
-                  {Object.entries(backendNames).map(([key, value]) => (
-                    <option value={key} key={key}>
-                      {value}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </>
-          ) : (
-            <>
-              <Field
-                label="可信代理 CIDR"
-                hint="每行一个网段，只信任你实际控制的反向代理。"
-              >
-                <textarea
-                  name="trusted_proxies"
-                  defaultValue={config.trusted_proxies?.join("\n")}
-                />
-              </Field>
-              <label className="check-row">
-                <input
-                  name="cf_require_tunnel"
-                  type="checkbox"
-                  defaultChecked={config.cf_require_tunnel}
-                />
-                <span>
-                  强制通过 Cloudflare Tunnel 访问
-                  <small>配置错误可能阻断管理入口，请保留本地恢复途径。</small>
-                </span>
-              </label>
-              <label className="check-row">
-                <input
-                  name="cf_access_require_email"
-                  type="checkbox"
-                  defaultChecked={config.cf_access_require_email}
-                />
-                <span>
-                  要求已验证的 Cloudflare Access 邮箱
-                  <small>同时需要有效的 Access 团队域名和 Audience。</small>
-                </span>
-              </label>
-              <Field label="Access 团队域名">
-                <input
-                  name="cf_access_team_domain"
-                  type="url"
-                  defaultValue={config.cf_access_team_domain}
-                  placeholder="https://你的团队.cloudflareaccess.com"
-                />
-              </Field>
-              <Field label="Access Audience">
-                <input
-                  name="cf_access_audience"
-                  defaultValue={config.cf_access_audience}
-                />
-              </Field>
-            </>
-          )}
+          <Field
+            label="工坊公共地址"
+            hint="完整 HTTP(S) 源地址，不含路径、查询参数或账号信息。"
+          >
+            <input
+              name="public_url"
+              type="url"
+              required
+              defaultValue={config.public_url}
+            />
+          </Field>
+          <Field
+            label="默认存储"
+            hint="新上传的版本默认归档到此处，可在发布时按版本单独覆盖。"
+          >
+            <CustomSelect
+              name="default_storage"
+              defaultValue={config.default_storage}
+              options={storageOptions}
+              ariaLabel="默认存储"
+            />
+          </Field>
+          <Notice>
+            <ShieldCheck size={14} /> 若经由反向代理或 Cloudflare
+            代理部署，请在边缘侧配置转发头与缓存规则，服务端已默认对敏感 API
+            与私有下载响应采取防缓存策略。
+          </Notice>
           {Boolean(error) && <ErrorBox error={error} />}
           {saved && <Notice tone="success">设置已保存。</Notice>}
           <div className="form-actions">
@@ -199,7 +211,6 @@ function RuntimeForm({ cloud = false }: { cloud?: boolean }) {
           </div>
         </form>
       </div>
-      {cloud && <DiagnosticsPanel />}
     </>
   );
 }
@@ -264,22 +275,32 @@ function GithubForm() {
       <div className="settings-description">
         <h3>GitHub 存储连接</h3>
         <p>
-          使用自己的仓库归档文件。PAT 适合个人工坊；GitHub App
-          提供更独立、可控的授权边界。
-          <br />
-          <br />
-          已保存的凭证不会在页面显示，留空将保持现有配置不变。
+          使用自己的私有仓库归档文件。已保存的凭证不会在页面显示，留空将保持现有配置不变。
         </p>
+        <div className="mode-guide-list">
+          {githubAuthGuides.map((item) => (
+            <div className="mode-guide-item" key={item.name}>
+              <div className="mode-guide-head">
+                <strong>{item.name}</strong>
+                <span className="privacy-badge">{item.badge}</span>
+              </div>
+              <div className="mode-guide-body">
+                <strong>局限性：</strong>
+                {item.limitation}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
       <form className="settings-form form-stack" onSubmit={submit}>
-        <fieldset className="radio-cards">
-          <legend>认证方式</legend>
+        <fieldset className="radio-cards select-none">
+          <legend className="select-none">认证方式</legend>
           {[
             ["none", "未启用"],
             ["pat", "Personal Token"],
             ["app", "GitHub App"],
           ].map(([value, label]) => (
-            <label className="radio-card" key={value}>
+            <label className="radio-card select-none" key={value}>
               <input
                 type="radio"
                 name="auth_mode"
@@ -290,7 +311,7 @@ function GithubForm() {
                   setSaved(false);
                 }}
               />
-              {label}
+              <span>{label}</span>
             </label>
           ))}
         </fieldset>
@@ -378,51 +399,5 @@ function GithubForm() {
         </div>
       </form>
     </div>
-  );
-}
-function DiagnosticsPanel() {
-  const state = useLoad(() => api.diagnostics());
-  return (
-    <section className="status-card">
-      <div className="panel-heading" style={{ padding: "0 0 17px" }}>
-        <h3>
-          <Cloud size={18} />
-          Cloudflared 诊断
-        </h3>
-        <button
-          className="button subtle"
-          onClick={state.reload}
-          disabled={state.loading}
-        >
-          <RefreshCw size={13} />
-          重新检查
-        </button>
-      </div>
-      <p style={{ marginTop: 16 }}>展示当前访问边界与源站连通性检查结果。</p>
-      {state.loading ? (
-        <Loading label="正在读取诊断…" />
-      ) : state.error ? (
-        <>
-          <ErrorBox error={state.error} retry={state.reload} />
-          <Notice tone="warning">诊断检查失败，请稍后重试。</Notice>
-        </>
-      ) : !state.data?.checks?.length ? (
-        <Notice>暂无诊断项。</Notice>
-      ) : (
-        state.data.checks.map((check, index) => (
-          <div className={`diagnostic-row ${check.status}`} key={index}>
-            {check.status === "ok" ? (
-              <CheckCircle2 size={17} />
-            ) : (
-              <AlertCircle size={17} />
-            )}
-            <div>
-              <h4>{check.name}</h4>
-              <p>{check.message}</p>
-            </div>
-          </div>
-        ))
-      )}
-    </section>
   );
 }
