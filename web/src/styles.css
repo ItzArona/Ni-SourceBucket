@@ -2049,7 +2049,10 @@ input[type="radio"]:active {
 }
 .version-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  justify-content: flex-end;
 }
 .danger-zone {
   border: 1px solid var(--danger-border);

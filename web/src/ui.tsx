@@ -16,7 +16,7 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { ApiError } from "./api";
+import { api, ApiError } from "./api";
 import { errorMessage } from "./errorMessages";
 
 export const typeNames: Record<string, string> = {
@@ -28,9 +28,11 @@ export const typeNames: Record<string, string> = {
 };
 export const backendNames: Record<string, string> = {
   local: "本地加密存储",
-  github_release: "GitHub Release",
-  github_contents: "GitHub Contents",
-  github_gist: "GitHub Gist",
+  github_contents: "GitHub Repo",
+  github_release: "GitHub Releases",
+  github_gist: "GitHub Gists",
+  cnb_repo: "CNB Repo",
+  cnb_release: "CNB Releases",
 };
 export function date(value: number) {
   return value
@@ -529,20 +531,32 @@ export function Skeleton({
   );
 }
 
-export function BackendSelect({ value }: { value?: string }) {
-  const options: SelectOption[] = [
-    { value: "", label: "使用服务端默认存储", hint: "遵循工坊基础设置" },
-    ...Object.entries(backendNames).map(([key, label]) => ({
-      value: key,
-      label,
-    })),
-  ];
+export function BackendSelect({
+  value,
+  disabled = false,
+}: {
+  value?: string;
+  disabled?: boolean;
+}) {
+  const state = useLoad(() => api.storageOptions());
+  if (state.loading) return <Loading label="正在检查可用存储…" />;
+  if (state.error || !state.data)
+    return <ErrorBox error={state.error} retry={state.reload} />;
+  const options = state.data.backends.map((backend) => ({
+    value: backend,
+    label: backendNames[backend] ?? backend,
+  }));
   return (
     <CustomSelect
       name="backend"
-      defaultValue={value ?? ""}
+      defaultValue={
+        value && options.some((item) => item.value === value)
+          ? value
+          : state.data.default_storage
+      }
       options={options}
       ariaLabel="存储后端"
+      disabled={disabled}
     />
   );
 }

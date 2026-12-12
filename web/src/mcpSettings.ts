@@ -14,9 +14,14 @@ export function validateWorkshopRuntime(
   if (
     !value ||
     typeof value.public_url !== "string" ||
-    !["local", "github_release", "github_contents", "github_gist"].includes(
-      value.default_storage
-    ) ||
+    ![
+      "local",
+      "github_release",
+      "github_contents",
+      "github_gist",
+      "cnb_repo",
+      "cnb_release",
+    ].includes(value.default_storage) ||
     !(
       value.trusted_proxies === null ||
       (Array.isArray(value.trusted_proxies) &&

@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Search,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
 import { api } from "../api";
@@ -34,6 +35,10 @@ import { ProjectIcon } from "../components/ProjectIcon";
 import { ProjectIconPicker } from "../components/ProjectIconPicker";
 import { ReleaseEditModal } from "../components/ReleaseEditModal";
 import { CompatibilitySummary } from "../components/CompatibilitySummary";
+import {
+  StorageLocations,
+  SyncStorageModal,
+} from "../components/StorageLocations";
 import {
   backendNames,
   bytes,
@@ -433,6 +438,7 @@ export function ProjectDetail() {
   const [error, setError] = useState<unknown>(null);
   const [sharing, setSharing] = useState<Version | null>(null);
   const [releaseEditing, setReleaseEditing] = useState<Version | null>(null);
+  const [syncing, setSyncing] = useState<Version | null>(null);
   const [gameFilter, setGameFilter] = useState("");
   if (state.loading) return <Loading />;
   if (state.error || !state.data)
@@ -565,6 +571,7 @@ export function ProjectDetail() {
                     </div>
                     <p>{version.changelog || "这个版本没有填写更新说明。"}</p>
                     <CompatibilitySummary value={version} />
+                    <StorageLocations version={version} />
                     <div className="version-bottom">
                       <div className="version-meta">
                         <span>{date(version.created_at)}</span>
@@ -574,6 +581,13 @@ export function ProjectDetail() {
                         </span>
                       </div>
                       <div className="version-actions">
+                        <button
+                          className="button subtle"
+                          onClick={() => setSyncing(version)}
+                        >
+                          <RefreshCw size={13} />
+                          同步文件
+                        </button>
                         <button
                           className="button subtle"
                           onClick={() => setReleaseEditing(version)}
@@ -601,17 +615,6 @@ export function ProjectDetail() {
                   </article>
                 ))
             )}
-          </section>
-          <section className="panel">
-            <div className="panel-heading">
-              <h2>关于这份档案</h2>
-            </div>
-            <div className="panel-body">
-              <p className="description">
-                {project.description ||
-                  "项目说明仍留白。可以在「编辑资料」中补充使用方式与兼容要求。"}
-              </p>
-            </div>
           </section>
         </div>
         <aside className="detail-sidebar">
@@ -707,6 +710,16 @@ export function ProjectDetail() {
           onClose={() => setReleaseEditing(null)}
           onSaved={() => {
             setReleaseEditing(null);
+            state.reload();
+          }}
+        />
+      )}
+      {syncing && (
+        <SyncStorageModal
+          version={syncing}
+          onClose={() => setSyncing(null)}
+          onSaved={() => {
+            setSyncing(null);
             state.reload();
           }}
         />

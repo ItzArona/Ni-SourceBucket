@@ -8,7 +8,21 @@ export type StorageBackend =
   | "local"
   | "github_release"
   | "github_contents"
-  | "github_gist";
+  | "github_gist"
+  | "cnb_repo"
+  | "cnb_release";
+export type DownloadPriority = "cnb" | "github" | "local";
+export type AutoSync = "all" | "cloud" | "local" | "github" | "cnb" | "off";
+export interface StorageOptions {
+  backends: StorageBackend[];
+  default_storage: StorageBackend;
+}
+export interface CNBSettings {
+  auth_mode: "none" | "pat";
+  repo: string;
+  branch: string;
+  token_configured: boolean;
+}
 export interface Metadata {
   type: string;
   name: string;
@@ -60,6 +74,8 @@ export interface Version {
   mc_versions: string[] | null;
   metadata: Metadata;
   backend: StorageBackend;
+  storage_backends?: StorageBackend[];
+  sync_failures?: StorageBackend[];
   created_at: number;
   downloads: number;
 }
@@ -123,6 +139,8 @@ export interface RuntimeSettings {
   default_storage: StorageBackend;
   trusted_proxies: string[] | null;
   mcp_enabled: boolean;
+  download_priority?: DownloadPriority;
+  auto_sync?: AutoSync;
 }
 export interface GitHubSettings {
   auth_mode: "none" | "pat" | "app";

@@ -1,5 +1,8 @@
 import type {
   ApiToken,
+  CNBSettings,
+  StorageOptions,
+  StorageBackend,
   GitHubSettings,
   Project,
   ProjectInput,
@@ -11,6 +14,7 @@ import type {
   Version,
 } from "./types";
 import { errorMessage } from "./errorMessages";
+import { storageLabels } from "./storage";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -107,6 +111,24 @@ function githubConfig(value: GitHubSettings): GitHubSettings {
   ) {
     throw new ApiError(
       "GitHub 设置 API 缺少安全配置状态。为避免误改已有凭证，已停止编辑。",
+      200
+    );
+  }
+  return value;
+}
+
+function storageConfig(value: StorageOptions): StorageOptions {
+  if (
+    !value ||
+    !Array.isArray(value.backends) ||
+    !value.backends.includes("local") ||
+    !value.backends.every((backend) =>
+      Object.prototype.hasOwnProperty.call(storageLabels, backend)
+    ) ||
+    !value.backends.includes(value.default_storage)
+  ) {
+    throw new ApiError(
+      "可用存储返回不兼容的数据，已停止编辑以免选择错误来源",
       200
     );
   }
@@ -217,6 +239,39 @@ export const api = {
     request<{ ok: boolean; message?: string; repository?: RepositoryInfo }>(
       "/settings/github/test",
       json("POST")
+    ),
+  storageOptions: async () =>
+    storageConfig(await request<StorageOptions>("/settings/storage")),
+  cnb: async () => {
+    const value = await request<CNBSettings>("/settings/cnb");
+    if (
+      !value ||
+      !["none", "pat"].includes(value.auth_mode) ||
+      typeof value.repo !== "string" ||
+      typeof value.branch !== "string" ||
+      typeof value.token_configured !== "boolean"
+    ) {
+      throw new ApiError("CNB 设置返回不兼容的数据，已停止编辑以保护凭据", 200);
+    }
+    return value;
+  },
+  saveCnb: (body: CNBSettings & { token?: string }) => {
+    const { token_configured: _token, ...input } = body;
+    return request<CNBSettings>("/settings/cnb", json("PUT", input));
+  },
+  testCnb: () =>
+    request<{ ok: boolean; repository: RepositoryInfo }>(
+      "/settings/cnb/test",
+      json("POST")
+    ),
+  syncVersion: (
+    projectId: string,
+    versionId: string,
+    backend: StorageBackend
+  ) =>
+    request<Version>(
+      `/projects/${id(projectId)}/versions/${id(versionId)}/sync`,
+      json("POST", { backend })
     ),
   repositories: () =>
     request<RepositoryInfo[]>("/settings/github/repositories"),

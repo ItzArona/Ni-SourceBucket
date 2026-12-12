@@ -11,6 +11,8 @@ import {
 import { ConflictNotice } from "../components/ConflictNotice";
 import { ArchiveInspector } from "../components/ArchiveInspector";
 import type { ArchiveInspection } from "../archive";
+import { StorageLocations } from "../components/StorageLocations";
+import { CompatibilitySummary } from "../components/CompatibilitySummary";
 import { appendCompatibility, parseCompatibilityList } from "../compatibility";
 import {
   BackendSelect,
@@ -236,7 +238,7 @@ export function Publish() {
                   />
                 </Field>
                 <Field label="存储位置">
-                  <BackendSelect />
+                  <BackendSelect disabled={busy} />
                 </Field>
               </div>
               <Field
@@ -290,6 +292,8 @@ export function Publish() {
                 <small>{bytes(uploaded.size)}</small>
               </div>
             </div>
+            <CompatibilitySummary value={uploaded} />
+            <StorageLocations version={uploaded} />
             {uploaded.metadata.warnings?.map((warning, index) => (
               <Notice key={index} tone="warning">
                 {warning}

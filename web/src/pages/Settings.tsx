@@ -1,9 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import { GitBranch as Github, Lock, Settings, ShieldCheck } from "lucide-react";
+import {
+  Cloud,
+  GitBranch as Github,
+  Lock,
+  Settings,
+  ShieldCheck,
+} from "lucide-react";
 import { api } from "../api";
 import { AdminProfileSettings } from "../components/AdminProfileSettings";
 import { McpSettingsForm } from "../components/McpSettingsForm";
+import { CnbSettingsForm } from "../components/CnbSettingsForm";
+import { availableSyncPolicies, storageSource } from "../storage";
+import type { AutoSync, StorageOptions } from "../types";
 import type { GitHubSettings, RuntimeSettings } from "../types";
 import {
   backendNames,
@@ -16,7 +25,6 @@ import {
   Submit,
   text,
   useLoad,
-  type SelectOption,
 } from "../ui";
 
 const storageGuides: Array<{
@@ -58,6 +66,22 @@ const storageGuides: Array<{
     limitation:
       "Secret Gist 仅未公开列表而非严格私有；加密前单文件上限 512 KiB，仅支持具 Gist 权限的 PAT（不支持 GitHub App），丢失主密钥将无法解密。",
   },
+  {
+    key: "cnb_repo",
+    name: "CNB Repo",
+    privacy: "隐私高 · 仅私有仓库访问",
+    tone: "high",
+    limitation:
+      "单文件最多 10 MiB，使用独立 nsb/UUID 分支保存，不改动主分支；受 CNB 仓库容量与 API 配额限制。",
+  },
+  {
+    key: "cnb_release",
+    name: "CNB Releases",
+    privacy: "隐私高 · 私有发布附件",
+    tone: "high",
+    limitation:
+      "适合大型文件；目标分支须已初始化，仅支持 Personal Token，受 CNB 服务配额与应用上传上限限制。",
+  },
 ];
 
 const githubAuthGuides: Array<{
@@ -85,7 +109,7 @@ export function SettingsPage() {
       <Heading
         eyebrow="WORKSHOP / SETTINGS"
         title="把工坊，调整到刚刚好。"
-        description="管理工坊基础地址、默认存储后端与 GitHub 存储连接。"
+        description="管理工坊地址、存储连接、下载优先级与自动同步策略。"
       />
       <nav className="settings-tabs" aria-label="设置分类">
         <NavLink to="/app/settings/profile">
@@ -104,12 +128,17 @@ export function SettingsPage() {
           <Github size={15} />
           GitHub 存储
         </NavLink>
+        <NavLink to="/app/settings/cnb">
+          <Cloud size={15} />
+          CNB 存储
+        </NavLink>
       </nav>
       <Routes>
         <Route index element={<RuntimeForm />} />
         <Route path="profile" element={<AdminProfileSettings />} />
         <Route path="mcp" element={<McpSettingsForm />} />
         <Route path="github" element={<GithubForm />} />
+        <Route path="cnb" element={<CnbSettingsForm />} />
         <Route
           path="*"
           element={<Notice>没有这个设置分类，请从上方选择。</Notice>}
@@ -119,22 +148,44 @@ export function SettingsPage() {
   );
 }
 function RuntimeForm() {
-  const state = useLoad(() => api.runtime());
+  const state = useLoad(async () => {
+    const [config, storage] = await Promise.all([
+      api.runtime(),
+      api.storageOptions(),
+    ]);
+    return { config, storage };
+  });
+  if (state.loading) return <Loading label="正在读取配置…" />;
+  if (state.error || !state.data)
+    return <ErrorBox error={state.error} retry={state.reload} />;
+  return (
+    <RuntimeEditor config={state.data.config} storage={state.data.storage} />
+  );
+}
+
+function RuntimeEditor({
+  config,
+  storage,
+}: {
+  config: RuntimeSettings;
+  storage: StorageOptions;
+}) {
+  const [primary, setPrimary] = useState(storage.default_storage);
+  const [sync, setSync] = useState<AutoSync>(config.auto_sync || "off");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
+  const storageOptions = storage.backends.map((value) => ({
+    value,
+    label: backendNames[value] ?? value,
+  }));
+  const policies = availableSyncPolicies(primary, storage.backends);
+  const selectedSync = policies.some((item) => item.value === sync)
+    ? sync
+    : "off";
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!state.data) return;
     const form = new FormData(event.currentTarget);
-    const body: RuntimeSettings = {
-      ...state.data,
-      public_url: text(form, "public_url"),
-      default_storage: text(
-        form,
-        "default_storage"
-      ) as RuntimeSettings["default_storage"],
-    };
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -142,92 +193,120 @@ function RuntimeForm() {
       const latest = await api.runtime();
       await api.saveRuntime({
         ...latest,
-        public_url: body.public_url,
-        default_storage: body.default_storage,
+        public_url: text(form, "public_url"),
+        default_storage: primary,
+        download_priority: text(
+          form,
+          "download_priority"
+        ) as RuntimeSettings["download_priority"],
+        auto_sync: selectedSync,
       });
       setSaved(true);
-    } catch (error) {
-      setError(error);
+    } catch (failure) {
+      setError(failure);
     } finally {
       setBusy(false);
     }
   }
-  if (state.loading) return <Loading label="正在读取配置…" />;
-  if (state.error || !state.data)
-    return (
-      <>
-        <ErrorBox error={state.error} retry={state.reload} />
-        <Notice tone="warning">配置加载失败，请重试后再进行编辑。</Notice>
-      </>
-    );
-  const config = state.data;
-  const storageOptions: SelectOption[] = storageGuides.map((item) => ({
-    value: item.key,
-    label: backendNames[item.key] || item.name,
-    hint: item.privacy,
-  }));
   return (
-    <>
-      <div className="settings-layout">
-        <div className="settings-description">
-          <h3>工坊基础配置</h3>
-          <p>
-            公共地址用于构造服务器签发的分享链接；默认存储决定新版本文件的归档位置。各存储方式的隐私程度与局限性如下：
-          </p>
-          <div className="mode-guide-list">
-            {storageGuides.map((item) => (
-              <div className="mode-guide-item" key={item.key}>
-                <div className="mode-guide-head">
-                  <strong>{item.name}</strong>
-                  <span className={`privacy-badge ${item.tone}`}>
-                    <Lock size={10} />
-                    {item.privacy}
-                  </span>
-                </div>
-                <div className="mode-guide-body">
-                  <strong>局限性：</strong>
-                  {item.limitation}
-                </div>
+    <div className="settings-layout">
+      <div className="settings-description">
+        <h3>工坊基础配置</h3>
+        <p>
+          默认存储决定新文件的主归档位置。下载优先级独立控制客户端取流来源；自动同步为其他可用来源保留副本，不重复同步到主来源。
+        </p>
+        <div className="mode-guide-list">
+          {storageGuides.map((item) => (
+            <div className="mode-guide-item" key={item.key}>
+              <div className="mode-guide-head">
+                <strong>{item.name}</strong>
+                <span className={`privacy-badge ${item.tone}`}>
+                  <Lock size={10} />
+                  {item.privacy}
+                </span>
               </div>
-            ))}
-          </div>
+              <div className="mode-guide-body">
+                <strong>局限性：</strong>
+                {item.limitation}
+              </div>
+            </div>
+          ))}
         </div>
-        <form className="settings-form form-stack" onSubmit={submit}>
-          <Field
-            label="工坊公共地址"
-            hint="完整 HTTP(S) 源地址，不含路径、查询参数或账号信息。"
-          >
-            <input
-              name="public_url"
-              type="url"
-              required
-              defaultValue={config.public_url}
-            />
-          </Field>
-          <Field
-            label="默认存储"
-            hint="新上传的版本默认归档到此处，可在发布时按版本单独覆盖。"
-          >
-            <CustomSelect
-              name="default_storage"
-              defaultValue={config.default_storage}
-              options={storageOptions}
-              ariaLabel="默认存储"
-            />
-          </Field>
-          <Notice icon={<ShieldCheck size={18} />}>
-            若经由反向代理或 Cloudflare
-            代理部署，请在边缘侧配置转发头与缓存规则，服务端已默认对敏感 API
-            与私有下载响应采取防缓存策略。
-          </Notice>
-          {Boolean(error) && <ErrorBox error={error} />}
-          {saved && <Notice tone="success">设置已保存。</Notice>}
-          <div className="form-actions">
-            <Submit busy={busy} />
-          </div>
-        </form>
       </div>
-    </>
+      <form className="settings-form form-stack" onSubmit={submit}>
+        <Field
+          label="工坊公共地址"
+          hint="完整 HTTP(S) 源地址，不含路径、查询参数或账号信息。"
+        >
+          <input
+            name="public_url"
+            type="url"
+            required
+            defaultValue={config.public_url}
+            disabled={busy}
+          />
+        </Field>
+        <Field
+          label="默认存储"
+          hint="仅显示已连接的存储；未连接云端时使用本地加密存储。"
+        >
+          <CustomSelect
+            name="default_storage"
+            value={primary}
+            options={storageOptions}
+            disabled={busy}
+            ariaLabel="默认存储"
+            onChange={(value) => {
+              const next = value as RuntimeSettings["default_storage"];
+              setPrimary(next);
+              setSaved(false);
+              if (sync === storageSource(next)) setSync("off");
+            }}
+          />
+        </Field>
+        <Field
+          label="速率设置"
+          hint="优先尝试所选来源的已同步副本，不可用时自动回退。私有文件始终由 Bucket 鉴权取流。"
+        >
+          <CustomSelect
+            name="download_priority"
+            defaultValue={config.download_priority || "local"}
+            disabled={busy}
+            ariaLabel="速率设置"
+            options={[
+              { value: "cnb", label: "优先从 CNB 源获取" },
+              { value: "github", label: "优先从 GitHub 源获取" },
+              { value: "local", label: "优先从本地获取" },
+            ]}
+          />
+        </Field>
+        <Field
+          label="自动同步"
+          hint="应用于新发布文件；所有可用源 / 云端源会自动排除主来源，每个云端优先使用 Releases 保留一份副本。已有版本可使用「同步文件」。"
+        >
+          <CustomSelect
+            name="auto_sync"
+            value={selectedSync}
+            options={policies}
+            onChange={(value) => {
+              setSync(value as AutoSync);
+              setSaved(false);
+            }}
+            disabled={busy}
+            ariaLabel="自动同步"
+          />
+        </Field>
+        <Notice icon={<ShieldCheck size={18} />}>
+          Personal Token 仅在服务端使用，客户端得到的是 Bucket
+          的受保护下载地址，不是私有仓库裸链接。
+        </Notice>
+        {!!error && <ErrorBox error={error} />}
+        {saved && <Notice tone="success">设置已保存。</Notice>}
+        <div className="form-actions">
+          <Submit busy={busy} />
+        </div>
+      </form>
+    </div>
   );
 }
 function GithubForm() {
