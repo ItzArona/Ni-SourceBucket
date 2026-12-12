@@ -1,6 +1,5 @@
 import type {
   ApiToken,
-  Diagnostics,
   GitHubSettings,
   Project,
   ProjectInput,
@@ -96,11 +95,8 @@ function runtimeConfig(value: RuntimeSettings): RuntimeSettings {
     !value ||
     typeof value.public_url !== "string" ||
     typeof value.default_storage !== "string" ||
-    !(Array.isArray(value.trusted_proxies) || value.trusted_proxies === null) ||
-    typeof value.cf_require_tunnel !== "boolean" ||
-    typeof value.cf_access_require_email !== "boolean" ||
-    typeof value.cf_access_team_domain !== "string" ||
-    typeof value.cf_access_audience !== "string"
+    (value.trusted_proxies !== undefined &&
+      !(Array.isArray(value.trusted_proxies) || value.trusted_proxies === null))
   ) {
     throw new ApiError(
       "设置 API 返回不兼容的运行时配置。为避免覆盖，已停止编辑。",
@@ -137,15 +133,23 @@ export const api = {
       throw new ApiError("初始化 API 返回不兼容的状态。", 200);
     if (!boot.initialized) return { ...boot, authenticated: false };
     try {
-      const me = await request<{ username: string; csrf_token?: string }>(
-        "/auth/me",
-        { signal }
-      );
+      const me = await request<{
+        username: string;
+        display_name?: string;
+        avatar?: string;
+        avatar_url?: string;
+        csrf_token?: string;
+      }>("/auth/me", { signal });
       if (!me.username) throw new ApiError("会话 API 未返回用户名。", 200);
       return {
         ...boot,
         authenticated: true,
-        user: { username: me.username },
+        user: {
+          username: me.username,
+          display_name: me.display_name,
+          avatar: me.avatar,
+          avatar_url: me.avatar_url,
+        },
         csrf_token: me.csrf_token,
       };
     } catch (error) {
@@ -203,9 +207,9 @@ export const api = {
   revokeLink: (linkId: string) =>
     request<void>(`/signed-links/${id(linkId)}`, json("DELETE")),
   runtime: async () =>
-    runtimeConfig(await request<RuntimeSettings>("/settings/cloudflared")),
+    runtimeConfig(await request<RuntimeSettings>("/settings/runtime")),
   saveRuntime: (body: RuntimeSettings) =>
-    request<RuntimeSettings>("/settings/cloudflared", json("PUT", body)),
+    request<RuntimeSettings>("/settings/runtime", json("PUT", body)),
   github: async () =>
     githubConfig(await request<GitHubSettings>("/settings/github")),
   saveGithub: (
@@ -225,5 +229,4 @@ export const api = {
     ),
   repositories: () =>
     request<RepositoryInfo[]>("/settings/github/repositories"),
-  diagnostics: () => request<Diagnostics>("/diagnostics/cloudflared"),
 };

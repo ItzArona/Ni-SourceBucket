@@ -5,8 +5,17 @@ import { api } from "../api";
 import type { Version } from "../types";
 import { useSession } from "../App";
 import {
+  CompatibilityFields,
+  type CompatibilityDraft,
+} from "../components/CompatibilityFields";
+import { ConflictNotice } from "../components/ConflictNotice";
+import { ArchiveInspector } from "../components/ArchiveInspector";
+import type { ArchiveInspection } from "../archive";
+import { appendCompatibility, parseCompatibilityList } from "../compatibility";
+import {
   BackendSelect,
   bytes,
+  CustomSelect,
   ErrorBox,
   Field,
   Heading,
@@ -22,6 +31,14 @@ export function Publish() {
   const project = useLoad(() => api.project(id), [id]);
   const { status } = useSession();
   const [file, setFile] = useState<File | null>(null);
+  const [filename, setFilename] = useState("");
+  const [releaseNumber, setReleaseNumber] = useState("");
+  const [releaseName, setReleaseName] = useState("");
+  const [inspection, setInspection] = useState<ArchiveInspection | null>(null);
+  const [compatibility, setCompatibility] = useState<CompatibilityDraft>({
+    gameVersions: "",
+    loaders: "",
+  });
   const [uploaded, setUploaded] = useState<Version | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,7 +54,14 @@ export function Publish() {
       return;
     }
     const form = new FormData(event.currentTarget);
-    form.set("file", file);
+    form.set("file", file, filename.trim() || file.name);
+    form.delete("filename");
+    form.delete("game_versions_input");
+    form.delete("loaders_input");
+    appendCompatibility(form, {
+      mc_versions: parseCompatibilityList(compatibility.gameVersions),
+      loaders: parseCompatibilityList(compatibility.loaders),
+    });
     if (!form.get("backend")) form.delete("backend");
     setBusy(true);
     setError(null);
@@ -55,7 +79,7 @@ export function Publish() {
     setBusy(true);
     setError(null);
     try {
-      // Multipart upload already publishes; this endpoint is an idempotent confirmation.
+      // Multipart upload already publishes; confirmation does not create another release.
       await api.publishVersion(id, uploaded.id);
       setDone(true);
     } catch (error) {
@@ -69,24 +93,23 @@ export function Publish() {
   if (project.error || !project.data)
     return <ErrorBox error={project.error} retry={project.reload} />;
   const projectUrl = `/app/projects/${encodeURIComponent(id)}`;
-
   return (
     <>
       <Link className="back-link" to={projectUrl}>
         ← 返回 {project.data.project.name}
       </Link>
       <Heading
-        eyebrow="ARCHIVE / NEW VERSION"
+        eyebrow="ARCHIVE / NEW RELEASE"
         title="为这次迭代，留一份记录。"
-        description="上传文件后自动解析元数据并发布版本。"
+        description="先核对游戏兼容性与作品发布版本号，再上传并发布文件。"
       />
       <div className="steps">
         <div className={`step ${!uploaded ? "active" : ""}`}>
-          <span>01</span>上传并发布
+          <span>01</span>核对并发布
         </div>
         <i />
         <div className={`step ${uploaded && !done ? "active" : ""}`}>
-          <span>02</span>核对档案
+          <span>02</span>已发布档案
         </div>
         <i />
         <div className={`step ${done ? "active" : ""}`}>
@@ -94,6 +117,7 @@ export function Publish() {
         </div>
       </div>
       {Boolean(error) && <ErrorBox error={error} />}
+      <ConflictNotice error={error} />
       {done ? (
         <section className="panel">
           <div className="empty">
@@ -101,7 +125,7 @@ export function Publish() {
               <Check size={26} />
             </div>
             <h2>已发布版本，核对完成。</h2>
-            <p>版本 {uploaded?.version_number} 已发布并完成核对。</p>
+            <p>发布版本 {uploaded?.version_number} 已发布并完成核对。</p>
             <Link className="button primary" to={projectUrl}>
               查看版本档案
               <ArrowRight size={16} />
@@ -114,7 +138,7 @@ export function Publish() {
             <form className="form-stack" onSubmit={upload}>
               <label className="upload-zone">
                 <Upload size={30} strokeWidth={1.2} />
-                <strong>{file ? file.name : "选择文件，或拖放到这里"}</strong>
+                <strong>{file ? file.name : "选择要发布的资源文件"}</strong>
                 <small>
                   JAR / ZIP / MRPACK
                   {status.max_upload_bytes
@@ -129,7 +153,9 @@ export function Publish() {
                   required={!file}
                   disabled={busy}
                   onChange={(event) => {
-                    setFile(event.target.files?.[0] ?? null);
+                    const selected = event.target.files?.[0] ?? null;
+                    setFile(selected);
+                    setFilename(selected?.name ?? "");
                     setError(null);
                   }}
                 />
@@ -138,46 +164,100 @@ export function Publish() {
                 <div className="file-detail">
                   <FileArchive size={23} />
                   <div>
-                    <strong>{file.name}</strong>
+                    <strong className="copyable">{file.name}</strong>
                     <small>{bytes(file.size)}</small>
                   </div>
                   <button
                     className="icon-button"
                     type="button"
                     disabled={busy}
-                    onClick={() => setFile(null)}
+                    onClick={() => {
+                      setFile(null);
+                      setFilename("");
+                    }}
                     aria-label="移除文件"
                   >
                     <X size={17} />
                   </button>
                 </div>
               )}
+              <ArchiveInspector
+                file={file}
+                maxBytes={status.max_upload_bytes}
+                disabled={busy}
+                onApply={(value) => {
+                  setInspection(value);
+                  setCompatibility({
+                    gameVersions: value.mc_versions?.join("\n") ?? "",
+                    loaders: value.loaders?.join(", ") ?? "",
+                  });
+                  if (value.version) setReleaseNumber(value.version);
+                  if (value.name) setReleaseName(value.name);
+                }}
+              />
+              <CompatibilityFields
+                value={compatibility}
+                onChange={setCompatibility}
+                metadata={inspection}
+                disabled={busy}
+              />
               <div className="form-grid">
                 <Field
-                  label="版本号（可选）"
-                  hint="留空时使用文件中解析出的版本号。"
+                  label="发布版本号"
+                  hint="作品自身的版本，例如 2.0.0；不是 Minecraft 游戏版本。留空时使用档案声明。"
                 >
-                  <input name="version_number" maxLength={100} />
+                  <input
+                    name="version_number"
+                    value={releaseNumber}
+                    onChange={(event) => setReleaseNumber(event.target.value)}
+                    maxLength={200}
+                    placeholder="例如 2.0.0"
+                  />
                 </Field>
-                <Field label="版本名称（可选）">
-                  <input name="name" maxLength={200} />
+                <Field label="发布名称（可选）">
+                  <input
+                    name="name"
+                    maxLength={200}
+                    value={releaseName}
+                    onChange={(event) => setReleaseName(event.target.value)}
+                  />
                 </Field>
                 <Field label="发布通道">
-                  <select name="channel" defaultValue="release">
-                    <option value="release">正式版 Release</option>
-                    <option value="beta">测试版 Beta</option>
-                    <option value="alpha">预览版 Alpha</option>
-                  </select>
+                  <CustomSelect
+                    name="channel"
+                    ariaLabel="发布通道"
+                    defaultValue="release"
+                    options={[
+                      { value: "release", label: "正式版 Release" },
+                      { value: "beta", label: "测试版 Beta" },
+                      { value: "alpha", label: "预览版 Alpha" },
+                    ]}
+                    disabled={busy}
+                  />
                 </Field>
                 <Field label="存储位置">
                   <BackendSelect />
                 </Field>
               </div>
+              <Field
+                label="产物文件名"
+                hint="同一项目不允许重复文件名。发生冲突时迭代发布版本号，并在此重新命名产物；不会修改本机原文件。"
+              >
+                <input
+                  name="filename"
+                  value={filename}
+                  onChange={(event) => setFilename(event.target.value)}
+                  placeholder="example-2.0.0.jar"
+                  required
+                  maxLength={255}
+                  pattern="[^/\\\\]+"
+                />
+              </Field>
               <Field label="这次更新了什么？">
                 <textarea name="changelog" maxLength={20000} />
               </Field>
               <Notice tone="warning">
-                点击「上传并发布」后将直接解析并发布该版本，请在提交前核对文件信息。
+                点击「上传并发布」会直接发布，并非暂存草稿。游戏兼容性留空表示尚未声明；同一游戏版本可以发布多次不同的作品更新。
               </Notice>
               <div className="form-actions">
                 <Submit busy={busy}>
@@ -200,11 +280,13 @@ export function Publish() {
             </span>
           </div>
           <div className="panel-body">
-            <Notice>版本已发布，核对下方解析信息无误后点击确认即可。</Notice>
+            <Notice>
+              版本已发布。离开此页不会撤销发布；需要修改兼容信息时可在项目的版本档案中编辑。
+            </Notice>
             <div className="file-detail">
               <FileArchive size={25} />
               <div>
-                <strong>{uploaded.filename}</strong>
+                <strong className="copyable">{uploaded.filename}</strong>
                 <small>{bytes(uploaded.size)}</small>
               </div>
             </div>
@@ -216,9 +298,9 @@ export function Publish() {
             <dl className="metadata-grid">
               {[
                 ["名称", uploaded.metadata.name],
-                ["版本", uploaded.version_number],
-                ["Minecraft", uploaded.mc_versions?.join(" / ")],
-                ["加载器", uploaded.loaders?.join(" / ")],
+                ["发布版本号", uploaded.version_number],
+                ["Minecraft 游戏版本", uploaded.mc_versions?.join(" / ")],
+                ["加载器 / 平台", uploaded.loaders?.join(" / ")],
                 ["作者", uploaded.metadata.authors?.join("、")],
                 ["许可证", uploaded.metadata.license],
                 ["运行环境", uploaded.metadata.environment],
@@ -226,7 +308,7 @@ export function Publish() {
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd>{value || "文件中未声明"}</dd>
+                  <dd>{value || "尚未声明"}</dd>
                 </div>
               ))}
             </dl>

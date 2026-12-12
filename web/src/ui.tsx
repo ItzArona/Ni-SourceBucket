@@ -1,8 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   AlertCircle,
   Archive,
   Check,
+  ChevronDown,
   Copy,
   LoaderCircle,
   RefreshCw,
@@ -15,6 +23,7 @@ export const typeNames: Record<string, string> = {
   modpack: "整合包",
   resourcepack: "资源包",
   shader: "光影",
+  datapack: "数据包",
 };
 export const backendNames: Record<string, string> = {
   local: "本地加密存储",
@@ -199,7 +208,9 @@ export function Field({
   const ref = useRef<HTMLDivElement>(null);
   const fieldId = useId();
   useEffect(() => {
-    const input = ref.current?.querySelector("input,textarea,select");
+    const input = ref.current?.querySelector(
+      'input:not([type="hidden"]),textarea,select,button.custom-select-trigger'
+    );
     const labelEl = ref.current?.querySelector("label");
     if (input && labelEl) {
       if (!input.id) input.id = fieldId;
@@ -224,30 +235,54 @@ export function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [closing, setClosing] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  function requestClose() {
+    if (closing) return;
+    setClosing(true);
+    timer.current = window.setTimeout(() => {
+      onClose();
+    }, 150);
+  }
+
   useEffect(() => {
     const dialog = ref.current;
     const previous = document.activeElement as HTMLElement | null;
     dialog?.showModal();
     return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
       dialog?.close();
       previous?.focus();
     };
   }, []);
+
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={`modal ${closing ? "is-closing" : ""}`}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        requestClose();
+      }}
+      onClick={(event) => {
+        const dialog = ref.current;
+        if (!dialog || event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const inside =
+          event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom;
+        if (!inside) requestClose();
       }}
     >
       <div className="modal-head">
         <h2>{title}</h2>
         <button
           className="icon-button"
-          onClick={onClose}
+          onClick={requestClose}
           type="button"
           aria-label="关闭"
         >
@@ -310,15 +345,195 @@ export function Submit({
     </button>
   );
 }
-export function BackendSelect({ value }: { value?: string }) {
+export interface SelectOption {
+  value: string;
+  label: string;
+  hint?: string;
+}
+
+export function CustomSelect({
+  name,
+  value,
+  defaultValue = "",
+  options,
+  onChange,
+  placeholder = "请选择",
+  disabled = false,
+  ariaLabel,
+}: {
+  name?: string;
+  value?: string;
+  defaultValue?: string;
+  options: SelectOption[];
+  onChange?: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  ariaLabel?: string;
+}) {
+  const isControlled = value !== undefined;
+  const [internal, setInternal] = useState(defaultValue);
+  const current = isControlled ? value : internal;
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+
+  const selectedOption = options.find((opt) => opt.value === current);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  function selectValue(next: string) {
+    if (!isControlled) setInternal(next);
+    onChange?.(next);
+    setOpen(false);
+  }
+
+  function handleTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) {
+        const idx = Math.max(
+          0,
+          options.findIndex((o) => o.value === current)
+        );
+        setActiveIndex(idx);
+        setOpen(true);
+      } else {
+        setActiveIndex((prev) => {
+          const delta = event.key === "ArrowDown" ? 1 : -1;
+          return (prev + delta + options.length) % options.length;
+        });
+      }
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (open && activeIndex >= 0 && options[activeIndex]) {
+        selectValue(options[activeIndex].value);
+      } else {
+        const idx = Math.max(
+          0,
+          options.findIndex((o) => o.value === current)
+        );
+        setActiveIndex(idx);
+        setOpen((prev) => !prev);
+      }
+    }
+  }
+
   return (
-    <select name="backend" defaultValue={value ?? ""}>
-      <option value="">使用服务端默认存储</option>
-      {Object.entries(backendNames).map(([key, label]) => (
-        <option key={key} value={key}>
-          {label}
-        </option>
-      ))}
-    </select>
+    <div
+      ref={rootRef}
+      className={`custom-select select-none ${open ? "is-open" : ""}`}
+    >
+      {name && <input type="hidden" name={name} value={current} />}
+      <button
+        type="button"
+        className="custom-select-trigger"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-label={ariaLabel}
+        onClick={() => {
+          if (disabled) return;
+          if (!open) {
+            setActiveIndex(
+              Math.max(
+                0,
+                options.findIndex((o) => o.value === current)
+              )
+            );
+          }
+          setOpen((prev) => !prev);
+        }}
+        onKeyDown={handleTriggerKeyDown}
+      >
+        <span>{selectedOption ? selectedOption.label : placeholder}</span>
+        <ChevronDown size={15} className="custom-select-chevron" />
+      </button>
+      {open && (
+        <ul
+          id={listId}
+          role="listbox"
+          className="custom-select-menu"
+          aria-label={ariaLabel}
+        >
+          {options.map((option, index) => {
+            const selected = option.value === current;
+            const active = index === activeIndex;
+            return (
+              <li key={option.value} role="option" aria-selected={selected}>
+                <button
+                  type="button"
+                  className={`custom-select-option ${
+                    selected ? "is-selected" : ""
+                  } ${active ? "is-active" : ""}`}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => selectValue(option.value)}
+                >
+                  <span className="custom-select-option-text">
+                    <span>{option.label}</span>
+                    {option.hint && <small>{option.hint}</small>}
+                  </span>
+                  {selected && <Check size={14} />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function Skeleton({
+  width = "100%",
+  height = 16,
+  className = "",
+}: {
+  width?: string | number;
+  height?: string | number;
+  className?: string;
+}) {
+  return (
+    <span
+      className={`skeleton ${className}`}
+      style={{ width, height }}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function BackendSelect({ value }: { value?: string }) {
+  const options: SelectOption[] = [
+    { value: "", label: "使用服务端默认存储", hint: "遵循工坊基础设置" },
+    ...Object.entries(backendNames).map(([key, label]) => ({
+      value: key,
+      label,
+    })),
+  ];
+  return (
+    <CustomSelect
+      name="backend"
+      defaultValue={value ?? ""}
+      options={options}
+      ariaLabel="存储后端"
+    />
   );
 }
