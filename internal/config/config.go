@@ -42,6 +42,12 @@ type Config struct {
 	CFAccessTeamDomain      string
 	CFAccessAudience        string
 	DefaultStorage          string
+	DownloadPriority        string
+	AutoSync                string
+	CNBAuthMode             string
+	CNBToken                string
+	CNBRepo                 string
+	CNBBranch               string
 	MCPEnabled              bool
 	GitHubAuthMode          string
 	GitHubToken             string
@@ -60,6 +66,8 @@ type Runtime struct {
 	CFAccessTeamDomain  string   `json:"cf_access_team_domain"`
 	CFAccessAudience    string   `json:"cf_access_audience"`
 	DefaultStorage      string   `json:"default_storage"`
+	DownloadPriority    string   `json:"download_priority"`
+	AutoSync            string   `json:"auto_sync"`
 	MCPEnabled          bool     `json:"mcp_enabled"`
 }
 
@@ -101,6 +109,9 @@ func Load(envPath string) (*Config, error) {
 		GitHubRepo: get("NSB_GITHUB_REPO", ""), GitHubBranch: value("NSB_GITHUB_BRANCH", "main"),
 		GitHubAppID: get("NSB_GITHUB_APP_ID", ""), GitHubInstallationID: get("NSB_GITHUB_INSTALLATION_ID", ""),
 		GitHubAppPrivateKeyPath: get("NSB_GITHUB_APP_PRIVATE_KEY_PATH", ""),
+		CNBAuthMode:             value("NSB_CNB_AUTH_MODE", "none"), CNBToken: get("NSB_CNB_TOKEN", ""),
+		CNBRepo: get("NSB_CNB_REPO", ""), CNBBranch: value("NSB_CNB_BRANCH", "main"),
+		DownloadPriority: value("NSB_DOWNLOAD_PRIORITY", "local"), AutoSync: value("NSB_AUTO_SYNC", "off"),
 	}
 	cfg.MaxUploadBytes, err = strconv.ParseInt(value("NSB_MAX_UPLOAD_MB", "512"), 10, 64)
 	if err != nil || cfg.MaxUploadBytes < 1 || cfg.MaxUploadBytes > 2048 {
@@ -201,6 +212,17 @@ func ValidateRuntime(r Runtime) error {
 	if !ValidBackend(r.DefaultStorage) {
 		return errors.New("unsupported default_storage")
 	}
+	if r.DownloadPriority != "" && r.DownloadPriority != "local" && r.DownloadPriority != "github" && r.DownloadPriority != "cnb" {
+		return errors.New("unsupported download_priority")
+	}
+	switch r.AutoSync {
+	case "", "off", "all", "cloud", "local", "github", "cnb":
+	default:
+		return errors.New("unsupported auto_sync")
+	}
+	if r.AutoSync != "" && r.AutoSync != "off" && r.AutoSync == storageSource(r.DefaultStorage) {
+		return errors.New("auto_sync must not target the default storage source")
+	}
 	for _, p := range r.TrustedProxies {
 		if _, err := netip.ParsePrefix(p); err != nil {
 			return fmt.Errorf("invalid trusted proxy CIDR: %s", p)
@@ -223,10 +245,20 @@ func ValidateRuntime(r Runtime) error {
 
 func ValidBackend(b string) bool {
 	switch b {
-	case "local", "github_release", "github_contents", "github_gist":
+	case "local", "github_release", "github_contents", "github_gist", "cnb_repo", "cnb_release":
 		return true
 	}
 	return false
+}
+
+func storageSource(backend string) string {
+	if strings.HasPrefix(backend, "github_") {
+		return "github"
+	}
+	if strings.HasPrefix(backend, "cnb_") {
+		return "cnb"
+	}
+	return "local"
 }
 
 func ParseDotEnvFile(path string) (map[string]string, error) {
@@ -338,7 +370,7 @@ func (c *Config) Runtime() Runtime {
 		PublicURL: c.PublicURL, TrustedProxies: append([]string{}, c.TrustedProxies...),
 		CFRequireTunnel: c.CFRequireTunnel, CFAccessRequireMail: c.CFAccessRequireMail,
 		CFAccessTeamDomain: c.CFAccessTeamDomain, CFAccessAudience: c.CFAccessAudience,
-		DefaultStorage: c.DefaultStorage, MCPEnabled: c.MCPEnabled,
+		DefaultStorage: c.DefaultStorage, DownloadPriority: c.DownloadPriority, AutoSync: c.AutoSync, MCPEnabled: c.MCPEnabled,
 	}
 }
 
@@ -350,6 +382,7 @@ func (c *Config) ApplyRuntime(r Runtime) {
 	c.CFRequireTunnel, c.CFAccessRequireMail = r.CFRequireTunnel, r.CFAccessRequireMail
 	c.CFAccessTeamDomain, c.CFAccessAudience = r.CFAccessTeamDomain, r.CFAccessAudience
 	c.DefaultStorage = r.DefaultStorage
+	c.DownloadPriority, c.AutoSync = r.DownloadPriority, r.AutoSync
 	c.MCPEnabled = r.MCPEnabled
 }
 

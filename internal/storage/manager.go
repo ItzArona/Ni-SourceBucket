@@ -34,6 +34,7 @@ type Manager struct {
 
 	mu         sync.RWMutex
 	config     domain.GitHubConfig
+	cnbConfig  domain.CNBConfig
 	privateKey *rsa.PrivateKey
 
 	tokenMu    sync.Mutex
@@ -43,12 +44,17 @@ type Manager struct {
 	client        *http.Client
 	baseURL       string
 	uploadBaseURL string
+	cnbBaseURL    string
+	cnbGitURL     string
 }
 
 func New(root string, masterKey []byte) *Manager {
 	m := &Manager{
 		masterKey:     append([]byte(nil), masterKey...),
 		config:        domain.GitHubConfig{AuthMode: "none"},
+		cnbConfig:     domain.CNBConfig{AuthMode: "none"},
+		cnbBaseURL:    "https://api.cnb.cool",
+		cnbGitURL:     "https://cnb.cool",
 		tokens:        make(map[string]cachedAppToken),
 		baseURL:       "https://api.github.com",
 		uploadBaseURL: "https://uploads.github.com",
@@ -118,7 +124,7 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if err := checkContext(ctx); err != nil {
 		return domain.StoredObject{}, err
 	}
-	if backend != "local" && backend != "github_release" && backend != "github_contents" && backend != "github_gist" {
+	if backend != "local" && backend != "github_release" && backend != "github_contents" && backend != "github_gist" && backend != "cnb_repo" && backend != "cnb_release" {
 		return domain.StoredObject{}, errors.New("unsupported storage backend")
 	}
 	if key == "" {
@@ -134,7 +140,7 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if !validFilename(filename) {
 		return domain.StoredObject{}, errors.New("invalid storage filename")
 	}
-	if (backend == "github_release" || backend == "github_contents") && !validProjectID(projectID) {
+	if (backend == "github_release" || backend == "github_contents" || backend == "cnb_repo" || backend == "cnb_release") && !validProjectID(projectID) {
 		return domain.StoredObject{}, errors.New("invalid storage project ID")
 	}
 	if !utf8.ValidString(version) || len(version) > 200 || hasControl(version) {
@@ -147,6 +153,9 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	defer f.Close()
 	if backend == "local" {
 		return m.putLocal(ctx, key, f, size)
+	}
+	if backend == "cnb_repo" || backend == "cnb_release" {
+		return m.putCNB(ctx, backend, key, filename, projectID, version, f, size)
 	}
 	s := m.githubSettings()
 	if backend == "github_gist" {
@@ -182,6 +191,9 @@ func (m *Manager) Open(ctx context.Context, o domain.StoredObject) (io.ReadClose
 	if o.Backend == "local" {
 		return m.openLocal(ctx, o)
 	}
+	if o.Backend == "cnb_repo" || o.Backend == "cnb_release" {
+		return m.openCNB(ctx, o)
+	}
 	s := m.githubSettings()
 	if o.Backend == "github_gist" {
 		return m.openGist(ctx, s, o)
@@ -198,6 +210,14 @@ func (m *Manager) Open(ctx context.Context, o domain.StoredObject) (io.ReadClose
 }
 
 func (m *Manager) Delete(ctx context.Context, o domain.StoredObject) error {
+	var result error
+	for _, object := range o.Objects() {
+		result = errors.Join(result, m.deleteObject(ctx, object))
+	}
+	return result
+}
+
+func (m *Manager) deleteObject(ctx context.Context, o domain.StoredObject) error {
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
@@ -206,6 +226,9 @@ func (m *Manager) Delete(ctx context.Context, o domain.StoredObject) error {
 	}
 	if o.Backend == "local" {
 		return m.deleteLocal(ctx, o)
+	}
+	if o.Backend == "cnb_repo" || o.Backend == "cnb_release" {
+		return m.deleteCNB(ctx, o)
 	}
 	s := m.githubSettings()
 	if o.Backend == "github_gist" {
@@ -217,7 +240,6 @@ func (m *Manager) Delete(ctx context.Context, o domain.StoredObject) error {
 		return err
 	}
 	if o.Backend == "github_release" {
-		// Deleting an asset must never delete other assets in its release or a repo.
 		return m.deleteReleaseAsset(ctx, token, o)
 	}
 	return m.deleteContents(ctx, token, o)
@@ -245,6 +267,8 @@ func validateObject(o domain.StoredObject) error {
 		if !validGistID(o.GistID) || o.Path != gistFilename(o.Key) || !o.Encrypted || o.Size > gistLimit {
 			return errors.New("invalid encrypted Gist object")
 		}
+	case "cnb_repo", "cnb_release":
+		return validateCNBObject(o)
 	default:
 		return errors.New("unsupported storage backend")
 	}

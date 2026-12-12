@@ -57,37 +57,43 @@ type Project struct {
 }
 
 type StoredObject struct {
-	Backend   string `json:"backend"`
-	Key       string `json:"key"`
-	Repo      string `json:"repo,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Path      string `json:"path,omitempty"`
-	AssetID   int64  `json:"asset_id,omitempty"`
-	ReleaseID int64  `json:"release_id,omitempty"`
-	GistID    string `json:"gist_id,omitempty"`
-	SHA       string `json:"sha,omitempty"`
-	Encrypted bool   `json:"encrypted"`
-	Size      int64  `json:"size"`
+	Backend    string         `json:"backend"`
+	Key        string         `json:"key"`
+	Repo       string         `json:"repo,omitempty"`
+	Branch     string         `json:"branch,omitempty"`
+	Path       string         `json:"path,omitempty"`
+	AssetID    int64          `json:"asset_id,omitempty"`
+	ReleaseID  int64          `json:"release_id,omitempty"`
+	AssetRef   string         `json:"asset_ref,omitempty"`
+	ReleaseRef string         `json:"release_ref,omitempty"`
+	Tag        string         `json:"tag,omitempty"`
+	GistID     string         `json:"gist_id,omitempty"`
+	SHA        string         `json:"sha,omitempty"`
+	Encrypted  bool           `json:"encrypted"`
+	Size       int64          `json:"size"`
+	Replicas   []StoredObject `json:"replicas,omitempty"`
 }
 
 type Version struct {
-	ID            string       `json:"id"`
-	ProjectID     string       `json:"project_id"`
-	Name          string       `json:"name"`
-	VersionNumber string       `json:"version_number"`
-	Channel       string       `json:"channel"`
-	Changelog     string       `json:"changelog"`
-	Filename      string       `json:"filename"`
-	Size          int64        `json:"size"`
-	SHA1          string       `json:"sha1"`
-	SHA512        string       `json:"sha512"`
-	Loaders       []string     `json:"loaders"`
-	MCVersions    []string     `json:"mc_versions"`
-	Metadata      Metadata     `json:"metadata"`
-	Storage       StoredObject `json:"-"`
-	Backend       string       `json:"backend"`
-	CreatedAt     int64        `json:"created_at"`
-	Downloads     int64        `json:"downloads"`
+	ID              string       `json:"id"`
+	ProjectID       string       `json:"project_id"`
+	Name            string       `json:"name"`
+	VersionNumber   string       `json:"version_number"`
+	Channel         string       `json:"channel"`
+	Changelog       string       `json:"changelog"`
+	Filename        string       `json:"filename"`
+	Size            int64        `json:"size"`
+	SHA1            string       `json:"sha1"`
+	SHA512          string       `json:"sha512"`
+	Loaders         []string     `json:"loaders"`
+	MCVersions      []string     `json:"mc_versions"`
+	Metadata        Metadata     `json:"metadata"`
+	Storage         StoredObject `json:"-"`
+	Backend         string       `json:"backend"`
+	StorageBackends []string     `json:"storage_backends"`
+	SyncFailures    []string     `json:"sync_failures,omitempty"`
+	CreatedAt       int64        `json:"created_at"`
+	Downloads       int64        `json:"downloads"`
 }
 
 type Token struct {

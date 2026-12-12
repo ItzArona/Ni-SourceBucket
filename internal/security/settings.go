@@ -202,7 +202,7 @@ func validGitHubCredentials(in domain.GitHubConfig) error {
 	return nil
 }
 
-func (s *Service) bootstrapSettings(ctx context.Context) error {
+func (s *Service) bootstrapLegacySettings(ctx context.Context) error {
 	var encoded []byte
 	err := s.store.DB().QueryRowContext(ctx, "SELECT value FROM settings WHERE key='runtime'").Scan(&encoded)
 	if err == nil {

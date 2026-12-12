@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -269,7 +270,7 @@ func TestRealDraftRecoveryPublishesExistingBlob(t *testing.T) {
 		t.Fatal("HTTP publish returned success without publishing", err)
 	}
 	after, err := f.store.GetVersion(context.Background(), version.ID)
-	if err != nil || after.Storage != before.Storage {
+	if err != nil || !reflect.DeepEqual(after.Storage, before.Storage) {
 		t.Fatal("publish recreated the blob", after.Storage, before.Storage, err)
 	}
 	if w := f.do("GET", "/api/v1/versions/"+version.ID+"/download", "", downloader, false); w.Code != 200 || w.Header().Get("Location") != "" {

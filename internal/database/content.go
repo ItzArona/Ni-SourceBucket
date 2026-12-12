@@ -149,6 +149,7 @@ func scanVersion(row scanner) (domain.Version, error) {
 	if v.MCVersions == nil {
 		v.MCVersions = []string{}
 	}
+	v.StorageBackends = v.Storage.Backends()
 	return v, nil
 }
 
