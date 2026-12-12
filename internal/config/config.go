@@ -102,7 +102,7 @@ func Load(envPath string) (*Config, error) {
 	cfg.PublicURL = strings.TrimRight(value("NSB_PUBLIC_URL", "http://"+net.JoinHostPort(cfg.Host, strconv.Itoa(port))), "/")
 	cfg.DefaultStorage = value("NSB_DEFAULT_STORAGE", "local")
 	cfg.TrustedProxies = []string{}
-	for _, p := range strings.Split(get("NSB_TRUSTED_PROXIES", "127.0.0.1/32,::1/128"), ",") {
+	for _, p := range strings.Split(get("NSB_TRUSTED_PROXIES", ""), ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			cfg.TrustedProxies = append(cfg.TrustedProxies, p)
 		}
