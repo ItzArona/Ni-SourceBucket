@@ -13,6 +13,7 @@ import (
 
 	"ni-sourcebucket/internal/config"
 	"ni-sourcebucket/internal/database"
+	"ni-sourcebucket/internal/media"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -102,6 +103,9 @@ func (s *Service) applyAdminReset(ctx context.Context, newUsername, newPassword 
 		return mapDBError(err)
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET revoked=1 WHERE user_id=?", adminID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE signed_links SET revoked=1 WHERE created_by=? AND creator_is_api=0", adminID); err != nil {
 		return err
 	}
 	if err := insertAudit(ctx, tx, adminID, "admin.recovery", "env_reset", "", 200, s.now().Unix()); err != nil {
@@ -341,12 +345,8 @@ func validAvatar(value string) bool {
 	if value == "" {
 		return true
 	}
-	if len(value) > 2<<20 {
-		return false
-	}
-	return strings.HasPrefix(value, "data:image/png;base64,") ||
-		strings.HasPrefix(value, "data:image/jpeg;base64,") ||
-		strings.HasPrefix(value, "data:image/webp;base64,")
+	_, _, ok := media.DecodeDataURL(value)
+	return ok
 }
 
 func (s *Service) Logout(ctx context.Context, actor Actor, credential string) error {

@@ -10,6 +10,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,8 +25,19 @@ import (
 
 type entry struct{ name, body string }
 
-var png = "\x89PNG\r\n\x1a\nicon"
-var jpg = "\xff\xd8\xfficon"
+func testImage(format string) string {
+	var b bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	if format == "png" {
+		_ = png.Encode(&b, img)
+	} else {
+		_ = jpeg.Encode(&b, img, nil)
+	}
+	return b.String()
+}
+
+var pngBytes = testImage("png")
+var jpg = testImage("jpeg")
 var fabric = `{"id":"sample","name":"\u4e2d\u6587\u6a21\u7ec4","version":"1.2","description":"<b>Hello</b>\nworld\u00a7a!","environment":"client","authors":["Alice",{"name":"Bob"}],"license":["MIT"],"depends":{"minecraft":">=1.20 <1.22","fabricloader":">=0.15"},"icon":{"512":"unsafe.svg","256":"large.jpg","64":"small.png"}}`
 var quilt = `{"quilt_loader":{"id":"quilty","version":"2","depends":[{"id":"minecraft","versions":[">=1.21","1.20.6"]},{"id":"quilt_loader","versions":">=0.25"}],"metadata":{"name":"Quilty","description":"Quilt summary","contributors":{"Carol":"Owner"},"license":{"id":"Apache-2.0"},"icon":"small.png"}},"minecraft":{"environment":"server"}}`
 var forge = `modLoader="javafml"
@@ -71,7 +85,7 @@ func parseBytes(t *testing.T, filename string, b []byte) (domain.Metadata, error
 }
 
 func TestFormats(t *testing.T) {
-	icons := []entry{{"small.png", png}, {"large.jpg", jpg}, {"unsafe.svg", "<svg/>"}}
+	icons := []entry{{"small.png", pngBytes}, {"large.jpg", jpg}, {"unsafe.svg", "<svg/>"}}
 	cases := []struct {
 		name, filename, kind, title, version, summary, license, env, mime string
 		entries                                                           []entry
@@ -113,7 +127,7 @@ func TestFormats(t *testing.T) {
 				t.Fatalf("warnings = %v", m.Warnings)
 			}
 			if tc.mime != "" {
-				icon := png
+				icon := pngBytes
 				if tc.mime == "image/jpeg" {
 					icon = jpg
 				}
@@ -159,7 +173,7 @@ func TestRejectedArchives(t *testing.T) {
 	cases := []struct {
 		name string
 		b    []byte
-	}{{"not-zip", []byte("not a zip")}, {"truncated", base[:len(base)-10]}, {"duplicate-metadata", zipped(t, entry{"fabric.mod.json", `{}`}, entry{"Fabric.Mod.Json", `{}`})}, {"duplicate-icon", zipped(t, entry{"fabric.mod.json", `{"id":"x","icon":"a.png"}`}, entry{"a.png", png}, entry{"a.png", png})}, {"metadata", zipped(t, entry{"fabric.mod.json", strings.Repeat(" ", int(maxMetadata)+1)})}, {"icon", zipped(t, entry{"fabric.mod.json", `{"id":"x","icon":"a.png"}`}, entry{"a.png", png + strings.Repeat("a", int(maxIcon))})}, {"declared-bomb", declared(t, zipped(t, entry{"a", "a"}), uint32(maxExpanded+1))}, {"total-bomb", declared(t, zipped(t, entry{"a", "a"}, entry{"b", "b"}), uint32(maxExpanded), 1)}, {"invalid-json", zipped(t, entry{"fabric.mod.json", `{`})}, {"invalid-toml", zipped(t, entry{"META-INF/mods.toml", `[[`})}}
+	}{{"not-zip", []byte("not a zip")}, {"truncated", base[:len(base)-10]}, {"duplicate-metadata", zipped(t, entry{"fabric.mod.json", `{}`}, entry{"Fabric.Mod.Json", `{}`})}, {"duplicate-icon", zipped(t, entry{"fabric.mod.json", `{"id":"x","icon":"a.png"}`}, entry{"a.png", pngBytes}, entry{"a.png", pngBytes})}, {"metadata", zipped(t, entry{"fabric.mod.json", strings.Repeat(" ", int(maxMetadata)+1)})}, {"declared-bomb", declared(t, zipped(t, entry{"a", "a"}), uint32(maxExpanded+1))}, {"total-bomb", declared(t, zipped(t, entry{"a", "a"}, entry{"b", "b"}), uint32(maxExpanded), 1)}, {"invalid-json", zipped(t, entry{"fabric.mod.json", `{`})}, {"invalid-toml", zipped(t, entry{"META-INF/mods.toml", `[[`})}}
 	for _, name := range []string{"../escape", "a/../../escape", "/absolute", "C:/drive", "a\\..\\escape", "a/../fabric.mod.json"} {
 		cases = append(cases, struct {
 			name string
@@ -216,8 +230,8 @@ func TestFallbackAndText(t *testing.T) {
 			t.Fatalf("unsafe icon = %q, %v", m.Icon, err)
 		}
 	}
-	m, err := parseBytes(t, "mod.jar", zipped(t, entry{"META-INF/mods.toml", forge}, entry{"small.png", png}))
-	if err != nil || m.Version != "${file.jarVersion}" || !slices.Contains(m.Warnings, "Unresolved ${file.jarVersion}; Implementation-Version is missing") {
+	m, err := parseBytes(t, "mod.jar", zipped(t, entry{"META-INF/mods.toml", forge}, entry{"small.png", pngBytes}))
+	if err != nil || m.Version != "" || !slices.Contains(m.Warnings, "Unresolved ${file.jarVersion}; Implementation-Version is missing") {
 		t.Fatalf("unresolved version: %+v, %v", m, err)
 	}
 }
@@ -236,16 +250,16 @@ func TestBoundaryCases(t *testing.T) {
 			t.Fatalf("null metadata accepted: %s", name)
 		}
 	}
-	m, err := parseBytes(t, "pack.zip", zipped(t, entry{"pack.mcmeta", `{"pack":{"description":"Pack"}}`}, entry{"pack.png", png}))
+	m, err := parseBytes(t, "pack.zip", zipped(t, entry{"pack.mcmeta", `{"pack":{"description":"Pack"}}`}, entry{"pack.png", pngBytes}))
 	if err != nil || !strings.HasPrefix(m.Icon, "data:image/png;") {
 		t.Fatalf("pack icon: %q, %v", m.Icon, err)
 	}
-	m, err = parseBytes(t, "mod.jar", zipped(t, entry{"fabric.mod.json", `{"id":"x","icon":{"1024":"huge.png","64":"small.png"}}`}, entry{"huge.png", png + strings.Repeat("a", int(maxIcon))}, entry{"small.png", png}))
+	m, err = parseBytes(t, "mod.jar", zipped(t, entry{"fabric.mod.json", `{"id":"x","icon":{"1024":"huge.png","64":"small.png"}}`}, entry{"huge.png", pngBytes + strings.Repeat("a", int(maxIcon))}, entry{"small.png", pngBytes}))
 	if err != nil || !strings.HasPrefix(m.Icon, "data:image/png;") || len(m.Warnings) == 0 {
 		t.Fatalf("safe smaller icon: %q, %v", m.Icon, err)
 	}
 	info := `{"id":"x","icon":"a.png"}`
-	b := zipped(t, entry{"fabric.mod.json", info}, entry{"a.png", png + strings.Repeat("a", int(maxIcon))})
+	b := zipped(t, entry{"fabric.mod.json", info}, entry{"a.png", pngBytes + strings.Repeat("a", int(maxIcon))})
 	if _, err = parseBytes(t, "mod.jar", declared(t, b, uint32(len(info)), 1)); err == nil {
 		t.Fatal("icon read bomb accepted")
 	}

@@ -104,7 +104,7 @@ func (s *Store) configure() error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 2 {
+	if version > 3 {
 		return errors.New("database schema is newer than this application")
 	}
 	for _, statement := range schemaStatements {
@@ -122,7 +122,17 @@ func (s *Store) configure() error {
 			}
 		}
 	}
-	if _, err := tx.Exec("PRAGMA user_version = 2"); err != nil {
+	if version > 0 && version < 3 {
+		for _, stmt := range []string{
+			`ALTER TABLE projects ADD COLUMN mc_versions_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(mc_versions_json))`,
+			`ALTER TABLE projects ADD COLUMN loaders_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(loaders_json))`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+				return fmt.Errorf("migrate sqlite schema v3: %w", err)
+			}
+		}
+	}
+	if _, err := tx.Exec("PRAGMA user_version = 3"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -218,6 +228,8 @@ var schemaStatements = []string{
 		type TEXT NOT NULL DEFAULT '',
 		icon TEXT NOT NULL DEFAULT '',
 		tags_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags_json)),
+		mc_versions_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(mc_versions_json)),
+		loaders_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(loaders_json)),
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL,
 		downloads INTEGER NOT NULL DEFAULT 0 CHECK (downloads >= 0)
@@ -245,6 +257,16 @@ var schemaStatements = []string{
 		UNIQUE (id, project_id)
 	)`,
 	`CREATE INDEX IF NOT EXISTS versions_project_idx ON versions(project_id, created_at DESC)`,
+	`CREATE TABLE IF NOT EXISTS release_reservations (
+		id TEXT PRIMARY KEY NOT NULL,
+		project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		version_key TEXT NOT NULL,
+		filename_key TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		UNIQUE(project_id,version_key),
+		UNIQUE(project_id,filename_key)
+	)`,
+	`CREATE INDEX IF NOT EXISTS reservations_project_idx ON release_reservations(project_id)`,
 	`CREATE TABLE IF NOT EXISTS signed_links (
 		id TEXT PRIMARY KEY NOT NULL,
 		secret_hash BLOB NOT NULL UNIQUE CHECK (length(secret_hash) = 32),

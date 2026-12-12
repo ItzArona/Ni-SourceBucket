@@ -2,37 +2,58 @@ package domain
 
 // JSON models are shared by the HTTP API, persistence layer, and storage engines.
 type Metadata struct {
-	Type         string            `json:"type"`
-	Name         string            `json:"name"`
-	Summary      string            `json:"summary"`
-	Version      string            `json:"version"`
-	ModID        string            `json:"mod_id"`
-	Loaders      []string          `json:"loaders"`
-	MCVersions   []string          `json:"mc_versions"`
-	Dependencies map[string]string `json:"dependencies"`
-	Environment  string            `json:"environment"`
-	License      string            `json:"license"`
-	Authors      []string          `json:"authors"`
-	Icon         string            `json:"icon"`
-	SHA1         string            `json:"sha1"`
-	SHA512       string            `json:"sha512"`
-	Size         int64             `json:"size"`
-	Warnings     []string          `json:"warnings"`
+	Type          string            `json:"type"`
+	Name          string            `json:"name"`
+	Summary       string            `json:"summary"`
+	Version       string            `json:"version"`
+	ModID         string            `json:"mod_id"`
+	Loaders       []string          `json:"loaders"`
+	MCVersions    []string          `json:"mc_versions"`
+	Dependencies  map[string]string `json:"dependencies"`
+	Environment   string            `json:"environment"`
+	License       string            `json:"license"`
+	Authors       []string          `json:"authors"`
+	Icon          string            `json:"icon"`
+	SHA1          string            `json:"sha1"`
+	SHA512        string            `json:"sha512"`
+	Size          int64             `json:"size"`
+	Warnings      []string          `json:"warnings"`
+	Compatibility Compatibility     `json:"compatibility"`
+}
+
+// Hints never assert exact compatibility; only mc_versions carries declarations.
+type CompatibilityHint struct {
+	Source    string `json:"source"`
+	Kind      string `json:"kind"`
+	Value     string `json:"value"`
+	Uncertain bool   `json:"uncertain"`
+}
+
+type Compatibility struct {
+	RequiresConfirmation bool                `json:"requires_confirmation"`
+	Sources              []string            `json:"sources"`
+	Hints                []CompatibilityHint `json:"hints"`
+	PackFormat           any                 `json:"pack_format,omitempty"`
+	SupportedFormats     any                 `json:"supported_formats,omitempty"`
 }
 
 type Project struct {
-	ID           string   `json:"id"`
-	Slug         string   `json:"slug"`
-	Name         string   `json:"name"`
-	Summary      string   `json:"summary"`
-	Description  string   `json:"description"`
-	Type         string   `json:"type"`
-	Icon         string   `json:"icon"`
-	Tags         []string `json:"tags"`
-	CreatedAt    int64    `json:"created_at"`
-	UpdatedAt    int64    `json:"updated_at"`
-	VersionCount int      `json:"version_count"`
-	Downloads    int64    `json:"downloads"`
+	ID                  string   `json:"id"`
+	Slug                string   `json:"slug"`
+	Name                string   `json:"name"`
+	Summary             string   `json:"summary"`
+	Description         string   `json:"description"`
+	Type                string   `json:"type"`
+	Icon                string   `json:"icon"`
+	Tags                []string `json:"tags"`
+	MCVersions          []string `json:"mc_versions"`
+	Loaders             []string `json:"loaders"`
+	AggregateMCVersions []string `json:"aggregate_mc_versions"`
+	AggregateLoaders    []string `json:"aggregate_loaders"`
+	CreatedAt           int64    `json:"created_at"`
+	UpdatedAt           int64    `json:"updated_at"`
+	VersionCount        int      `json:"version_count"`
+	Downloads           int64    `json:"downloads"`
 }
 
 type StoredObject struct {

@@ -3,13 +3,13 @@ package server
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"time"
+
+	"ni-sourcebucket/internal/media"
 )
 
 const maxImageUploadBytes = int64(2 << 20) // 2 MiB raw image upload limit
@@ -66,47 +66,21 @@ func readUploadedImageDataURL(w http.ResponseWriter, r *http.Request, fieldName,
 		fail(w, http.StatusBadRequest, "image file required")
 		return "", false
 	}
-	mimeType := detectImageMIME(raw)
-	if mimeType == "" {
-		fail(w, http.StatusBadRequest, "unsupported image format; PNG, JPEG, or WebP required")
+	value, err := media.DataURL(raw)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid image; complete PNG/JPEG/WebP up to 4096px and 4 megapixels required")
 		return "", false
 	}
-	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw), true
+	return value, true
 }
 
 func detectImageMIME(data []byte) string {
-	switch http.DetectContentType(data) {
-	case "image/png":
-		return "image/png"
-	case "image/jpeg":
-		return "image/jpeg"
-	case "image/webp":
-		return "image/webp"
-	default:
-		return ""
-	}
+	mime, _ := media.Validate(data)
+	return mime
 }
 
 func decodeImageDataURL(value string) (string, []byte, bool) {
-	var mimeType, encoded string
-	switch {
-	case strings.HasPrefix(value, "data:image/png;base64,"):
-		mimeType = "image/png"
-		encoded = strings.TrimPrefix(value, "data:image/png;base64,")
-	case strings.HasPrefix(value, "data:image/jpeg;base64,"):
-		mimeType = "image/jpeg"
-		encoded = strings.TrimPrefix(value, "data:image/jpeg;base64,")
-	case strings.HasPrefix(value, "data:image/webp;base64,"):
-		mimeType = "image/webp"
-		encoded = strings.TrimPrefix(value, "data:image/webp;base64,")
-	default:
-		return "", nil, false
-	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(raw) == 0 {
-		return "", nil, false
-	}
-	return mimeType, raw, true
+	return media.DecodeDataURL(value)
 }
 
 // serveDataURLImage writes raw image bytes with ETag, conditional 304 support,

@@ -64,6 +64,15 @@ func (s *Service) GetProject(ctx context.Context, actor Actor, id string) (domai
 }
 
 func (s *Service) CreateProject(ctx context.Context, actor Actor, project domain.Project) (domain.Project, error) {
+	var valid bool
+	project.Loaders, valid = domain.NormalizeCompatibility(project.Loaders, true)
+	if !valid {
+		return domain.Project{}, ErrInvalid
+	}
+	project.MCVersions, valid = domain.NormalizeCompatibility(project.MCVersions, false)
+	if !valid {
+		return domain.Project{}, ErrInvalid
+	}
 	project.Name = strings.TrimSpace(project.Name)
 	project.Slug = strings.TrimSpace(project.Slug)
 	if project.ID == "" {
@@ -101,6 +110,15 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, project domain
 }
 
 func (s *Service) UpdateProject(ctx context.Context, actor Actor, id string, project domain.Project) (domain.Project, error) {
+	var valid bool
+	project.Loaders, valid = domain.NormalizeCompatibility(project.Loaders, true)
+	if !valid {
+		return domain.Project{}, ErrInvalid
+	}
+	project.MCVersions, valid = domain.NormalizeCompatibility(project.MCVersions, false)
+	if !valid {
+		return domain.Project{}, ErrInvalid
+	}
 	tx, err := s.store.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Project{}, err
@@ -159,6 +177,25 @@ func (s *Service) DeleteProject(ctx context.Context, actor Actor, id string) err
 
 func (s *Service) CreateVersion(ctx context.Context, actor Actor, projectID string, version domain.Version) (domain.Version, error) {
 	version.ProjectID = projectID
+	var valid bool
+	version.VersionNumber, valid = domain.NormalizeReleaseVersion(version.VersionNumber)
+	if !valid {
+		return domain.Version{}, ErrInvalid
+	}
+	if version.Filename != "" {
+		version.Filename, valid = domain.NormalizeFilename(version.Filename)
+		if !valid {
+			return domain.Version{}, ErrInvalid
+		}
+	}
+	version.Loaders, valid = domain.NormalizeCompatibility(version.Loaders, true)
+	if !valid {
+		return domain.Version{}, ErrInvalid
+	}
+	version.MCVersions, valid = domain.NormalizeCompatibility(version.MCVersions, false)
+	if !valid {
+		return domain.Version{}, ErrInvalid
+	}
 	if version.ID == "" {
 		var err error
 		version.ID, err = newID("ver_")

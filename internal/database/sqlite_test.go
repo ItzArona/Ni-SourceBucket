@@ -27,7 +27,7 @@ func TestOpenMigrationPragmasAndConstraints(t *testing.T) {
 	if err := db.DB().QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if foreign != 1 || busy != 5000 || journal != "wal" || version != 2 {
+	if foreign != 1 || busy != 5000 || journal != "wal" || version != 3 {
 		t.Fatalf("unexpected pragmas: foreign=%d busy=%d journal=%s version=%d", foreign, busy, journal, version)
 	}
 	if _, err := db.DB().Exec("INSERT INTO users(id,username,password_hash,role,admin_slot,created_at) VALUES('admin','admin','hash','admin',1,1)"); err != nil {

@@ -5,13 +5,11 @@ import (
 	"archive/zip"
 	"crypto/sha1"
 	"crypto/sha512"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
-	"net/http"
 	"os"
 	"path"
 	"regexp"
@@ -22,6 +20,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"ni-sourcebucket/internal/domain"
+	"ni-sourcebucket/internal/media"
 )
 
 const (
@@ -59,6 +58,9 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 	if !st.Mode().IsRegular() {
 		return m, fmt.Errorf("archive must be a regular file")
 	}
+	if err := checkDirectory(f, st.Size()); err != nil {
+		return m, err
+	}
 	z, err := zip.NewReader(f, st.Size())
 	if err != nil {
 		return m, fmt.Errorf("invalid ZIP: %w", err)
@@ -90,6 +92,10 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 		}
 		a[key] = append(a[key], entry)
 	}
+	a, err = a.metadataRoot(&m)
+	if err != nil {
+		return m, err
+	}
 	h1, h512 := sha1.New(), sha512.New()
 	m.Size, err = io.Copy(io.MultiWriter(h1, h512), f)
 	if err != nil {
@@ -103,6 +109,11 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 		if len(a[key]) == 0 || (i >= 7 && (m.Type != "" || ext == ".jar")) {
 			continue
 		}
+		if key == "mcmod.info" && len(m.Loaders) > 0 {
+			add(&m.Warnings, "Ignored legacy mcmod.info compatibility because modern mod metadata is present")
+			continue
+		}
+		source(&m, key)
 		data, e := a.read(key, maxMetadata)
 		if e != nil {
 			return m, e
@@ -116,7 +127,9 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 			continue
 		}
 		if key == "plugin.yml" || key == "paper-plugin.yml" {
-			a.pluginYAML(&m, key, string(data))
+			if err := a.parsePlugin(&m, key, data); err != nil {
+				return m, err
+			}
 			if m.Type == "" {
 				m.Type = "mod"
 			}
@@ -213,6 +226,10 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 	if m.Environment == "*" || (m.Environment == "" && m.Type == "mod" && len(m.Loaders) > 0) {
 		m.Environment = "both"
 	}
+	if len(a["pack.mcmeta"]) > 0 && (m.Type == "resourcepack" || m.Type == "datapack") {
+		a.packCompatibility(&m)
+	}
+	finalizeCompatibility(&m)
 	return m, nil
 }
 
@@ -279,6 +296,15 @@ func (a archive) forge(m *domain.Metadata, key string, d map[string]any) error {
 	if key == "meta-inf/neoforge.mods.toml" {
 		loader = "neoforge"
 	}
+	if loader == "forge" {
+		for _, group := range object(d["dependencies"]) {
+			for _, dep := range objects(group) {
+				if str(dep["modId"]) == "neoforge" {
+					loader = "neoforge"
+				}
+			}
+		}
+	}
 	add(&m.Loaders, loader)
 	apply(m, map[string]any{"license": d["license"]})
 	mods := objects(d["mods"])
@@ -323,54 +349,13 @@ func (a archive) mcmodInfo(m *domain.Metadata, data []byte) error {
 			"authors":     mod["authorList"],
 		})
 		if mc := plain(mod["mcversion"]); mc != "" {
-			add(&m.MCVersions, mc)
+			dependency(m, "minecraft", mc)
 		}
 		if err := a.icon(m, mod["logoFile"]); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (a archive) pluginYAML(m *domain.Metadata, key, content string) {
-	loader := "spigot"
-	if key == "paper-plugin.yml" {
-		loader = "paper"
-	}
-	add(&m.Loaders, loader)
-	for _, rawLine := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-		if len(rawLine) == 0 || rawLine[0] == ' ' || rawLine[0] == '\t' || strings.HasPrefix(strings.TrimSpace(rawLine), "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(rawLine, ":")
-		if !ok {
-			continue
-		}
-		k = strings.ToLower(strings.TrimSpace(k))
-		v = strings.TrimSpace(v)
-		v = strings.Trim(v, `"'`)
-		if v == "" {
-			continue
-		}
-		switch k {
-		case "name":
-			if m.Name == "" {
-				m.Name = plain(v)
-			}
-		case "version":
-			if m.Version == "" {
-				m.Version = plain(v)
-			}
-		case "description":
-			if m.Summary == "" {
-				m.Summary = plain(v)
-			}
-		case "author":
-			add(&m.Authors, plain(v))
-		case "api-version":
-			add(&m.MCVersions, plain(v))
-		}
-	}
 }
 
 func (a archive) pack(m *domain.Metadata, key string, d map[string]any) {
@@ -489,19 +474,19 @@ func (a archive) icon(m *domain.Metadata, v any) error {
 		if err != nil {
 			return err
 		}
-		mime := http.DetectContentType(b)
-		if mime != "image/png" && mime != "image/jpeg" {
-			add(&m.Warnings, "Icon is not PNG/JPEG by magic bytes")
+		icon, err := media.DataURL(b)
+		if err != nil {
+			add(&m.Warnings, "Ignored invalid or oversized-dimension icon; upload a valid image manually")
 			continue
 		}
-		m.Icon = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b)
+		m.Icon = icon
 		if oversized {
 			add(&m.Warnings, "Ignored oversized icon candidate")
 		}
 		return nil
 	}
 	if oversized {
-		return fmt.Errorf("icon exceeds 512 KiB")
+		add(&m.Warnings, "Ignored icon exceeding 512 KiB; upload a smaller icon manually")
 	}
 	return nil
 }

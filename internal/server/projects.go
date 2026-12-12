@@ -33,6 +33,8 @@ type projectInput struct {
 	Type        string   `json:"type"`
 	Icon        string   `json:"icon"`
 	Tags        []string `json:"tags"`
+	MCVersions  []string `json:"mc_versions"`
+	Loaders     []string `json:"loaders"`
 }
 
 func (s *Server) projectsRoute(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +94,15 @@ func (s *Server) projectsRoute(w http.ResponseWriter, r *http.Request) {
 				filtered := make([]domain.Project, 0, len(projects))
 				for _, p := range projects {
 					if p.Type == filterType {
+						filtered = append(filtered, p)
+					}
+				}
+				projects = filtered
+			}
+			if loader, mc := r.URL.Query().Get("loader"), r.URL.Query().Get("mc_version"); loader != "" || mc != "" {
+				filtered := make([]domain.Project, 0, len(projects))
+				for _, p := range projects {
+					if projectCompatibilityMatches(p, mc, loader) {
 						filtered = append(filtered, p)
 					}
 				}
@@ -180,7 +191,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	if input.Type == "" {
 		input.Type = "mod"
 	}
-	project := domain.Project{ID: id, Slug: input.Slug, Name: input.Name, Summary: input.Summary, Description: input.Description, Type: input.Type, Icon: input.Icon, Tags: input.Tags}
+	project := domain.Project{ID: id, Slug: input.Slug, Name: input.Name, Summary: input.Summary, Description: input.Description, Type: input.Type, Icon: input.Icon, Tags: input.Tags, MCVersions: input.MCVersions, Loaders: input.Loaders}
 	if !validProject(project) {
 		fail(w, http.StatusBadRequest, "invalid project fields")
 		return
@@ -201,6 +212,8 @@ type projectPatch struct {
 	Type        *string   `json:"type"`
 	Icon        *string   `json:"icon"`
 	Tags        *[]string `json:"tags"`
+	MCVersions  *[]string `json:"mc_versions"`
+	Loaders     *[]string `json:"loaders"`
 }
 
 func (patch projectPatch) apply(project domain.Project) (domain.Project, error) {
@@ -224,6 +237,12 @@ func (patch projectPatch) apply(project domain.Project) (domain.Project, error) 
 	}
 	if patch.Tags != nil {
 		project.Tags = *patch.Tags
+	}
+	if patch.MCVersions != nil {
+		project.MCVersions = *patch.MCVersions
+	}
+	if patch.Loaders != nil {
+		project.Loaders = *patch.Loaders
 	}
 	if !validProject(project) {
 		return domain.Project{}, ErrInvalid
@@ -259,6 +278,12 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 }
 
 func validProject(p domain.Project) bool {
+	if _, ok := domain.NormalizeCompatibility(p.MCVersions, false); !ok {
+		return false
+	}
+	if _, ok := domain.NormalizeCompatibility(p.Loaders, true); !ok {
+		return false
+	}
 	if !slugPattern.MatchString(p.Slug) || strings.TrimSpace(p.Name) == "" || !validText(p.Name, 200) || !validText(p.Summary, 2000) || !validText(p.Description, 64<<10) || !validIcon(p.Icon) || !validList(p.Tags, 32, 80) {
 		return false
 	}
@@ -323,7 +348,7 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 				fail(w, http.StatusBadRequest, "exactly one safe archive file required")
 				return
 			}
-			filename = disposition["filename"]
+			filename, _ = domain.NormalizeFilename(disposition["filename"])
 			file, err := os.OpenFile(source, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {
 				part.Close()
@@ -380,12 +405,13 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 		fail(w, http.StatusBadRequest, "invalid Minecraft archive")
 		return
 	}
-	versionNumber := fields["version_number"]
+	versionNumber := strings.TrimSpace(fields["version_number"])
 	if versionNumber == "" {
-		versionNumber = metadata.Version
+		versionNumber = strings.TrimSpace(metadata.Version)
 	}
-	if versionNumber == "" {
-		fail(w, http.StatusBadRequest, "version_number required")
+	versionNumber, validVersion := domain.NormalizeReleaseVersion(versionNumber)
+	if !validVersion {
+		fail(w, http.StatusBadRequest, "valid version_number required (max 100 bytes; increment it for every release)")
 		return
 	}
 	name := fields["name"]
@@ -396,22 +422,44 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 	if channel == "" {
 		channel = "release"
 	}
-	if (channel != "release" && channel != "beta" && channel != "alpha") || !validText(versionNumber, 200) || !validText(name, 200) || !validText(fields["changelog"], 64<<10) {
+	if (channel != "release" && channel != "beta" && channel != "alpha") || !validText(versionNumber, 100) || !validText(name, 200) || !validText(fields["changelog"], 64<<10) {
 		fail(w, http.StatusBadRequest, "invalid version fields")
 		return
 	}
-	loaders, mcVersions := metadata.Loaders, metadata.MCVersions
-	if value := fields["loaders"]; value != "" {
-		if json.Unmarshal([]byte(value), &loaders) != nil || !validList(loaders, 16, 100) {
+	loaders, mcVersions := append([]string{}, metadata.Loaders...), append([]string{}, metadata.MCVersions...)
+	defaults, err := s.releaseDefaults(r.Context(), projectID)
+	if err != nil {
+		releaseError(w, err)
+		return
+	}
+	if len(loaders) == 0 {
+		loaders = defaults.Loaders
+	}
+	if len(mcVersions) == 0 {
+		mcVersions = defaults.MCVersions
+	}
+	if value, exists := fields["loaders"]; exists {
+		if !strings.HasPrefix(strings.TrimSpace(value), "[") || json.Unmarshal([]byte(value), &loaders) != nil || !validList(loaders, 16, 100) {
 			fail(w, http.StatusBadRequest, "invalid loaders")
 			return
 		}
 	}
-	if value := fields["mc_versions"]; value != "" {
-		if json.Unmarshal([]byte(value), &mcVersions) != nil || !validList(mcVersions, 128, 200) {
+	if value, exists := fields["mc_versions"]; exists {
+		if !strings.HasPrefix(strings.TrimSpace(value), "[") || json.Unmarshal([]byte(value), &mcVersions) != nil || !validList(mcVersions, 128, 200) {
 			fail(w, http.StatusBadRequest, "invalid mc_versions")
 			return
 		}
+	}
+	var validCompatibility bool
+	loaders, validCompatibility = domain.NormalizeCompatibility(loaders, true)
+	if !validCompatibility {
+		fail(w, http.StatusBadRequest, "invalid loaders")
+		return
+	}
+	mcVersions, validCompatibility = domain.NormalizeCompatibility(mcVersions, false)
+	if !validCompatibility {
+		fail(w, http.StatusBadRequest, "invalid mc_versions; retain declared ranges or enter confirmed versions")
+		return
 	}
 	backend := fields["backend"]
 	if backend == "" && s.cfg != nil {
@@ -429,6 +477,13 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 		respondError(w, err)
 		return
 	}
+	reserved := domain.Version{ID: id, ProjectID: projectID, VersionNumber: versionNumber, Filename: filename}
+	release, err := s.reserveRelease(r.Context(), reserved)
+	if err != nil {
+		releaseError(w, err)
+		return
+	}
+	defer release()
 	object, err := s.blobs.Put(r.Context(), backend, id, filename, source, projectID, versionNumber)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "storage upload failed")
@@ -438,7 +493,7 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 	published, err := s.repo.PublishVersion(r.Context(), version)
 	if err != nil {
 		s.cleanupObject(object)
-		respondError(w, err)
+		releaseError(w, err)
 		return
 	}
 	success(w, http.StatusCreated, published)
@@ -644,19 +699,20 @@ func (s *Server) inspectProjectArchive(w http.ResponseWriter, r *http.Request) {
 		slug = slugify(strings.TrimSuffix(filename, filepath.Ext(filename)))
 	}
 	success(w, http.StatusOK, map[string]any{
-		"name":        meta.Name,
-		"slug":        slug,
-		"summary":     meta.Summary,
-		"description": meta.Summary,
-		"type":        meta.Type,
-		"icon":        meta.Icon,
-		"version":     meta.Version,
-		"mod_id":      meta.ModID,
-		"loaders":     meta.Loaders,
-		"mc_versions": meta.MCVersions,
-		"authors":     meta.Authors,
-		"license":     meta.License,
-		"warnings":    meta.Warnings,
+		"name":          meta.Name,
+		"slug":          slug,
+		"summary":       meta.Summary,
+		"description":   meta.Summary,
+		"type":          meta.Type,
+		"icon":          meta.Icon,
+		"version":       meta.Version,
+		"mod_id":        meta.ModID,
+		"loaders":       meta.Loaders,
+		"mc_versions":   meta.MCVersions,
+		"authors":       meta.Authors,
+		"license":       meta.License,
+		"warnings":      meta.Warnings,
+		"compatibility": meta.Compatibility,
 	})
 }
 
@@ -809,22 +865,15 @@ func validList(values []string, max, length int) bool {
 	return true
 }
 func validIcon(value string) bool {
-	return value == "" || (len(value) <= 2<<20 && (strings.HasPrefix(value, "data:image/png;base64,") || strings.HasPrefix(value, "data:image/jpeg;base64,") || strings.HasPrefix(value, "data:image/webp;base64,")))
-}
-func validFilename(value string) bool {
-	if value == "" || len(value) > 240 || !utf8.ValidString(value) || strings.ContainsAny(value, "/\\:<>\"|?*") || strings.HasSuffix(value, ".") || strings.HasSuffix(value, " ") {
-		return false
-	}
-	for _, c := range value {
-		if c < 32 || c == 127 {
-			return false
-		}
-	}
-	switch strings.ToLower(filepath.Ext(value)) {
-	case ".jar", ".zip", ".mrpack":
+	if value == "" {
 		return true
 	}
-	return false
+	_, _, ok := decodeImageDataURL(value)
+	return ok
+}
+func validFilename(value string) bool {
+	_, ok := domain.NormalizeFilename(value)
+	return ok
 }
 
 // nestedVersionRoute supports the management UI while enforcing both URL IDs.
@@ -855,8 +904,10 @@ func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, part
 		}
 	} else if r.Method == http.MethodDelete {
 		action = "versions:delete"
+	} else if r.Method == http.MethodPatch {
+		action = "versions:write"
 	} else if r.Method != http.MethodGet {
-		allowedMethods(w, "GET, DELETE")
+		allowedMethods(w, "GET, PATCH, DELETE")
 		return
 	}
 	if s.repo == nil {
@@ -896,6 +947,10 @@ func (s *Server) nestedVersionRoute(w http.ResponseWriter, r *http.Request, part
 	}
 	if r.Method == http.MethodGet {
 		success(w, http.StatusOK, version)
+		return
+	}
+	if r.Method == http.MethodPatch {
+		s.updateVersion(w, r, version)
 		return
 	}
 	removed, err := s.repo.DeleteVersion(r.Context(), version.ID)
