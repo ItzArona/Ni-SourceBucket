@@ -5,13 +5,11 @@ import (
 	"archive/zip"
 	"crypto/sha1"
 	"crypto/sha512"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
-	"net/http"
 	"os"
 	"path"
 	"regexp"
@@ -22,6 +20,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"ni-sourcebucket/internal/domain"
+	"ni-sourcebucket/internal/media"
 )
 
 const (
@@ -31,7 +30,7 @@ const (
 	maxIcon     = int64(512 << 10)
 )
 
-var documents = []string{"fabric.mod.json", "quilt.mod.json", "meta-inf/mods.toml", "meta-inf/neoforge.mods.toml", "modrinth.index.json", "manifest.json", "pack.mcmeta", "meta-inf/manifest.mf"}
+var documents = []string{"fabric.mod.json", "quilt.mod.json", "meta-inf/mods.toml", "meta-inf/neoforge.mods.toml", "mcmod.info", "plugin.yml", "paper-plugin.yml", "modrinth.index.json", "manifest.json", "pack.mcmeta", "meta-inf/manifest.mf"}
 var loaderIDs = map[string]string{"fabric": "fabric", "fabricloader": "fabric", "fabric-loader": "fabric", "quilt": "quilt", "quilt_loader": "quilt", "quilt-loader": "quilt", "forge": "forge", "neoforge": "neoforge"}
 
 type archive map[string][]*zip.File
@@ -58,6 +57,9 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 	}
 	if !st.Mode().IsRegular() {
 		return m, fmt.Errorf("archive must be a regular file")
+	}
+	if err := checkDirectory(f, st.Size()); err != nil {
+		return m, err
 	}
 	z, err := zip.NewReader(f, st.Size())
 	if err != nil {
@@ -90,6 +92,10 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 		}
 		a[key] = append(a[key], entry)
 	}
+	a, err = a.metadataRoot(&m)
+	if err != nil {
+		return m, err
+	}
 	h1, h512 := sha1.New(), sha512.New()
 	m.Size, err = io.Copy(io.MultiWriter(h1, h512), f)
 	if err != nil {
@@ -99,13 +105,35 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 		return m, fmt.Errorf("archive size changed while hashing")
 	}
 	m.SHA1, m.SHA512 = hex.EncodeToString(h1.Sum(nil)), hex.EncodeToString(h512.Sum(nil))
-	for i, key := range documents[:7] {
-		if len(a[key]) == 0 || (i >= 4 && (m.Type != "" || ext == ".jar")) {
+	for i, key := range documents[:10] {
+		if len(a[key]) == 0 || (i >= 7 && (m.Type != "" || ext == ".jar")) {
 			continue
 		}
+		if key == "mcmod.info" && len(m.Loaders) > 0 {
+			add(&m.Warnings, "Ignored legacy mcmod.info compatibility because modern mod metadata is present")
+			continue
+		}
+		source(&m, key)
 		data, e := a.read(key, maxMetadata)
 		if e != nil {
 			return m, e
+		}
+		if key == "mcmod.info" {
+			e = a.mcmodInfo(&m, data)
+			if e != nil {
+				return m, fmt.Errorf("%s: %w", key, e)
+			}
+			m.Type = "mod"
+			continue
+		}
+		if key == "plugin.yml" || key == "paper-plugin.yml" {
+			if err := a.parsePlugin(&m, key, data); err != nil {
+				return m, err
+			}
+			if m.Type == "" {
+				m.Type = "mod"
+			}
+			continue
 		}
 		d := map[string]any{}
 		if strings.HasSuffix(key, ".toml") {
@@ -128,12 +156,24 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 			m.Type = "mod"
 		}
 	}
-	if ext != ".jar" && (m.Type == "" || m.Type == "resourcepack") {
+	if ext != ".jar" && (m.Type == "" || m.Type == "resourcepack" || m.Type == "datapack") {
+		hasShaders, hasData, hasAssets := false, false, false
 		for key := range a {
 			if strings.HasPrefix(key, "shaders/") {
-				m.Type = "shader"
-				break
+				hasShaders = true
+			} else if strings.HasPrefix(key, "data/") {
+				hasData = true
+			} else if strings.HasPrefix(key, "assets/") {
+				hasAssets = true
 			}
+		}
+		switch {
+		case hasShaders:
+			m.Type = "shader"
+		case m.Type == "resourcepack" && hasData && !hasAssets:
+			m.Type = "datapack"
+		case m.Type == "" && hasData && !hasAssets:
+			m.Type = "datapack"
 		}
 	}
 	if ext != ".jar" && m.Type != "mod" {
@@ -170,6 +210,8 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 			switch {
 			case ext == ".mrpack" || strings.Contains(lower, "modpack"):
 				m.Type = "modpack"
+			case strings.Contains(lower, "datapack") || strings.Contains(lower, "data_pack") || strings.Contains(lower, "data-pack"):
+				m.Type = "datapack"
 			case strings.Contains(lower, "shader"):
 				m.Type = "shader"
 			case strings.Contains(lower, "resource") || strings.Contains(lower, "texture"):
@@ -184,6 +226,10 @@ func Parse(filePath, filename string) (domain.Metadata, error) {
 	if m.Environment == "*" || (m.Environment == "" && m.Type == "mod" && len(m.Loaders) > 0) {
 		m.Environment = "both"
 	}
+	if len(a["pack.mcmeta"]) > 0 && (m.Type == "resourcepack" || m.Type == "datapack") {
+		a.packCompatibility(&m)
+	}
+	finalizeCompatibility(&m)
 	return m, nil
 }
 
@@ -250,6 +296,15 @@ func (a archive) forge(m *domain.Metadata, key string, d map[string]any) error {
 	if key == "meta-inf/neoforge.mods.toml" {
 		loader = "neoforge"
 	}
+	if loader == "forge" {
+		for _, group := range object(d["dependencies"]) {
+			for _, dep := range objects(group) {
+				if str(dep["modId"]) == "neoforge" {
+					loader = "neoforge"
+				}
+			}
+		}
+	}
 	add(&m.Loaders, loader)
 	apply(m, map[string]any{"license": d["license"]})
 	mods := objects(d["mods"])
@@ -265,6 +320,39 @@ func (a archive) forge(m *domain.Metadata, key string, d map[string]any) error {
 	for _, id := range keys(object(d["dependencies"])) {
 		for _, dep := range objects(object(d["dependencies"])[id]) {
 			dependency(m, str(dep["modId"]), dep["versionRange"])
+		}
+	}
+	return nil
+}
+
+func (a archive) mcmodInfo(m *domain.Metadata, data []byte) error {
+	var list []map[string]any
+	if err := json.Unmarshal(data, &list); err != nil {
+		var wrapper struct {
+			ModList []map[string]any `json:"modList"`
+		}
+		if err2 := json.Unmarshal(data, &wrapper); err2 != nil || len(wrapper.ModList) == 0 {
+			return fmt.Errorf("invalid mcmod.info")
+		}
+		list = wrapper.ModList
+	}
+	if len(list) == 0 {
+		return fmt.Errorf("empty mcmod.info")
+	}
+	add(&m.Loaders, "forge")
+	for _, mod := range list {
+		apply(m, map[string]any{
+			"id":          mod["modid"],
+			"name":        mod["name"],
+			"description": mod["description"],
+			"version":     mod["version"],
+			"authors":     mod["authorList"],
+		})
+		if mc := plain(mod["mcversion"]); mc != "" {
+			dependency(m, "minecraft", mc)
+		}
+		if err := a.icon(m, mod["logoFile"]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -386,19 +474,19 @@ func (a archive) icon(m *domain.Metadata, v any) error {
 		if err != nil {
 			return err
 		}
-		mime := http.DetectContentType(b)
-		if mime != "image/png" && mime != "image/jpeg" {
-			add(&m.Warnings, "Icon is not PNG/JPEG by magic bytes")
+		icon, err := media.DataURL(b)
+		if err != nil {
+			add(&m.Warnings, "Ignored invalid or oversized-dimension icon; upload a valid image manually")
 			continue
 		}
-		m.Icon = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b)
+		m.Icon = icon
 		if oversized {
 			add(&m.Warnings, "Ignored oversized icon candidate")
 		}
 		return nil
 	}
 	if oversized {
-		return fmt.Errorf("icon exceeds 512 KiB")
+		add(&m.Warnings, "Ignored icon exceeding 512 KiB; upload a smaller icon manually")
 	}
 	return nil
 }

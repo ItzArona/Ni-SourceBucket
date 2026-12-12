@@ -34,12 +34,15 @@ type Config struct {
 	GeneratedBoot           bool
 	InitAdminUser           string
 	InitAdminPass           string
+	ResetAdminUser          string
+	ResetAdminPass          string
 	TrustedProxies          []string
 	CFRequireTunnel         bool
 	CFAccessRequireMail     bool
 	CFAccessTeamDomain      string
 	CFAccessAudience        string
 	DefaultStorage          string
+	MCPEnabled              bool
 	GitHubAuthMode          string
 	GitHubToken             string
 	GitHubRepo              string
@@ -57,6 +60,7 @@ type Runtime struct {
 	CFAccessTeamDomain  string   `json:"cf_access_team_domain"`
 	CFAccessAudience    string   `json:"cf_access_audience"`
 	DefaultStorage      string   `json:"default_storage"`
+	MCPEnabled          bool     `json:"mcp_enabled"`
 }
 
 func Load(envPath string) (*Config, error) {
@@ -92,6 +96,7 @@ func Load(envPath string) (*Config, error) {
 		DataDir: dataDir, DBPath: value("NSB_DB_PATH", filepath.Join(dataDir, "sourcebucket.db")),
 		StorageDir:    value("NSB_STORAGE_DIR", filepath.Join(dataDir, "blobs")),
 		InitAdminUser: strings.TrimSpace(get("NSB_INIT_ADMIN_USER", "")), InitAdminPass: get("NSB_INIT_ADMIN_PASS", ""),
+		ResetAdminUser: strings.TrimSpace(get("NSB_RESET_ADMIN_USER", "")), ResetAdminPass: get("NSB_RESET_ADMIN_PASS", ""),
 		GitHubAuthMode: value("NSB_GITHUB_AUTH_MODE", "none"), GitHubToken: get("NSB_GITHUB_TOKEN", ""),
 		GitHubRepo: get("NSB_GITHUB_REPO", ""), GitHubBranch: value("NSB_GITHUB_BRANCH", "main"),
 		GitHubAppID: get("NSB_GITHUB_APP_ID", ""), GitHubInstallationID: get("NSB_GITHUB_INSTALLATION_ID", ""),
@@ -105,7 +110,7 @@ func Load(envPath string) (*Config, error) {
 	cfg.PublicURL = strings.TrimRight(value("NSB_PUBLIC_URL", "http://"+net.JoinHostPort(cfg.Host, strconv.Itoa(port))), "/")
 	cfg.DefaultStorage = value("NSB_DEFAULT_STORAGE", "local")
 	cfg.TrustedProxies = []string{}
-	for _, p := range strings.Split(get("NSB_TRUSTED_PROXIES", "127.0.0.1/32,::1/128"), ",") {
+	for _, p := range strings.Split(get("NSB_TRUSTED_PROXIES", ""), ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			cfg.TrustedProxies = append(cfg.TrustedProxies, p)
 		}
@@ -123,6 +128,9 @@ func Load(envPath string) (*Config, error) {
 	}
 	if (cfg.InitAdminUser == "") != (cfg.InitAdminPass == "") {
 		return nil, errors.New("both NSB_INIT_ADMIN_USER and NSB_INIT_ADMIN_PASS are required for headless setup")
+	}
+	if cfg.ResetAdminUser != "" && cfg.ResetAdminPass == "" {
+		return nil, errors.New("NSB_RESET_ADMIN_PASS is required when NSB_RESET_ADMIN_USER is set")
 	}
 	for _, dir := range []string{cfg.DataDir, filepath.Dir(cfg.DBPath), cfg.StorageDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -326,7 +334,12 @@ func WriteDotEnvUpdates(path string, updates map[string]string) error {
 func (c *Config) Runtime() Runtime {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return Runtime{c.PublicURL, append([]string{}, c.TrustedProxies...), c.CFRequireTunnel, c.CFAccessRequireMail, c.CFAccessTeamDomain, c.CFAccessAudience, c.DefaultStorage}
+	return Runtime{
+		PublicURL: c.PublicURL, TrustedProxies: append([]string{}, c.TrustedProxies...),
+		CFRequireTunnel: c.CFRequireTunnel, CFAccessRequireMail: c.CFAccessRequireMail,
+		CFAccessTeamDomain: c.CFAccessTeamDomain, CFAccessAudience: c.CFAccessAudience,
+		DefaultStorage: c.DefaultStorage, MCPEnabled: c.MCPEnabled,
+	}
 }
 
 func (c *Config) ApplyRuntime(r Runtime) {
@@ -337,6 +350,7 @@ func (c *Config) ApplyRuntime(r Runtime) {
 	c.CFRequireTunnel, c.CFAccessRequireMail = r.CFRequireTunnel, r.CFAccessRequireMail
 	c.CFAccessTeamDomain, c.CFAccessAudience = r.CFAccessTeamDomain, r.CFAccessAudience
 	c.DefaultStorage = r.DefaultStorage
+	c.MCPEnabled = r.MCPEnabled
 }
 
 func (c *Config) ExportSafeEnvMap(includeSecrets bool) map[string]string {
