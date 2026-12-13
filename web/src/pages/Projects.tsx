@@ -605,6 +605,7 @@ export function ProjectDetail() {
                         <a
                           className="button secondary"
                           href={api.downloadUrl(project.id, version.id)}
+                          referrerPolicy="no-referrer"
                           download
                         >
                           <ArrowDownToLine size={13} />

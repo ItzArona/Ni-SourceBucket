@@ -2,7 +2,7 @@
 
 一个面向个人使用的 Minecraft 私有文件托管平台。用简洁的 Web 管理台整理 Mod、整合包、资源包、光影与数据包，通过登录、API Token 或限时链接访问文件。
 
-TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使用 SQLite 保存元数据，可选择本地磁盘或 GitHub 存储。
+TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使用 SQLite 保存元数据，可选择本地磁盘、GitHub Releases 或 CNB Releases 存储。
 
 [快速开始](#快速开始) · [部署与配置](docs/deployment.md) · [MCP 发布](docs/mcp.md) · [开发与测试](docs/development.md) · [MIT 许可](LICENSE)
 
@@ -12,7 +12,7 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 - **版本信息分离**：资源发布版本号与适用 Minecraft 游戏版本分别记录；保留文件声明的版本范围，未知信息需人工核对，不将数据包的 `pack_format` 猜成精确游戏版本。
 - **私有访问**：管理员登录与 API Token；按动作、项目、IP、有效期和请求频率限制访问，支持撤销凭据。
 - **受限下载链接**：设置有效期与使用次数；每次使用重新检查创建者的凭据和权限。
-- **多种存储后端**：本地磁盘、GitHub Releases、仓库 Contents 和加密 Secret Gist；GitHub 支持 PAT 或 App 安装凭据。
+- **多种存储后端**：本地磁盘、GitHub Releases、CNB Releases；GitHub 支持 PAT / App，CNB 仅支持 Personal Token。可按来源优先下载，手动或自动同步副本。
 - **管理员资料与恢复**：昵称和登录用户名分开显示，支持头像和项目图标；首次启动可浏览器引导或 `.env` 无界面初始化，忘记凭据时可通过受保护启动配置应急恢复。
 - **MCP 发布**：默认关闭的标准 MCP Streamable HTTP 服务；在工坊设置中开启后，每次请求都须提供有效 `Apikey`，复用 API Token 的权限限制，详见 [MCP 文档](docs/mcp.md)。
 - **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理，可选启用可信入口与 Cloudflare Access JWT 校验。不包含 Cloudflared 安装或隧道进程管理。
@@ -92,10 +92,11 @@ chmod 600 .env
 | ----------------- | --------------------------------------- | ---------------------------------------------- |
 | `local`           | 默认保存在本机磁盘                      | 使用应用授权下载，不公开挂载存储目录           |
 | `github_release`  | 将文件保存到用户控制的私有仓库 Releases | 目标分支须已初始化；受应用及 GitHub 服务限制   |
-| `github_contents` | 私有仓库中的小文件                      | 单对象最多 10 MiB                              |
-| `github_gist`     | 经过加密的小文件                        | 加密前最多 512 KiB；仅支持具有 Gist 权限的 PAT |
+| `cnb_release` | 私有仓库 Releases，使用 Personal Token | 目标分支须已初始化；受 CNB 配额约束 |
 
-源码仓库可以公开，但**用于托管文件的 GitHub 仓库必须为 private**，建议单独创建。应用拒绝公开仓库，显式新建的存储仓库也保持 private。Secret Gist 是不公开列出的链接（unlisted），并不是真正的私有存储，因此上传前使用 AES-256-GCM 加密。
+源码仓库可以公开，但**用于托管文件的 GitHub / CNB 仓库必须为 private**，建议单独创建。应用拒绝公开或不可写的存储仓库。
+
+客户端先访问 Bucket 鉴权入口：本地副本由 Bucket 提供下载并支持 Range；云端副本返回临时签名地址的 `307` 跳转，**不提供云端文件代理回退**。按速率设置选择已有副本；签名解析失败可尝试下一来源，发出跳转后不会替客户端重试 CDN。外部下载不得携带 Bucket 的 API Key、Authorization 或 Cookie，见 [客户端下载契约](docs/API.md#6-下载缓存与错误)。
 
 GitHub 凭据用于存储访问，不用于本应用登录；App 模式配置 App ID、Installation ID 和 RSA 私钥，不包含浏览器 OAuth 安装向导。权限与配置步骤见[部署文档](docs/deployment.md#github-存储)。
 
@@ -103,7 +104,7 @@ GitHub 凭据用于存储访问，不用于本应用登录；App 模式配置 Ap
 
 - 首次启动可通过浏览器引导，也可同时设置 `NSB_INIT_ADMIN_USER` / `NSB_INIT_ADMIN_PASS` 无界面初始化；成功后移除明文初始化凭据。应急恢复使用 `NSB_RESET_ADMIN_PASS` 和可选的 `NSB_RESET_ADMIN_USER`，会撤销旧会话；恢复后立即清除这两个设置并再次重启。
 - 自动生成的主密钥和签名密钥保存在 `NSB_DATA_DIR/.vault_keys`，与数据库、文件和配置一起备份。不要在升级时重新生成或覆盖。
-- 管理台保存的运行时设置及 GitHub 凭据保存在 SQLite；重启后恢复这些设置，不会自动写回 `.env`。
+- 管理台保存的运行时设置及 GitHub / CNB 凭据保存在 SQLite；重启后恢复这些设置，不会自动写回 `.env`。
 - HTTPS、反向代理或外部隧道由部署者配置。保持源站私有监听，仅信任实际代理的 CIDR；转发头不能替代应用认证。
 - Windows 部署需配置专用账户和数据目录 ACL；应用文件权限不能替代操作系统访问控制。
 

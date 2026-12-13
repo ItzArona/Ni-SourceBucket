@@ -15,11 +15,8 @@ const version = {
   backend: "local",
   storage_backends: [
     "local",
-    "cnb_repo",
     "cnb_release",
-    "github_contents",
     "github_release",
-    "github_gist",
   ],
 } as Version;
 function response(data: unknown) {
@@ -33,7 +30,7 @@ afterEach(() => {
 });
 
 describe("storage source policies", () => {
-  it("groups backends by provider and preserves old single-copy versions", () => {
+  it("groups backends by provider and handles single-copy versions", () => {
     for (const backend of all) {
       expect(storageSource(backend)).toBe(
         backend.startsWith("cnb_")
@@ -66,7 +63,7 @@ describe("storage source policies", () => {
     expect(html).toContain("此发布的存储位置");
     for (const label of Object.values(storageLabels))
       expect(html).toContain(label);
-    expect(html.match(/class="tag"/g)).toHaveLength(6);
+    expect(html.match(/class="tag"/g)).toHaveLength(3);
     expect(html).not.toContain("关于这份档案");
   });
   it("surfaces partial auto-sync failure without implying publication failed", () => {
@@ -137,15 +134,15 @@ describe("CNB API safety", () => {
     for (const value of [
       null,
       {},
-      { backends: ["cnb_repo"], default_storage: "cnb_repo" },
+      { backends: ["cnb_release"], default_storage: "cnb_release" },
       { backends: ["local", "untrusted"], default_storage: "local" },
-      { backends: ["local"], default_storage: "cnb_repo" },
+      { backends: ["local"], default_storage: "cnb_release" },
     ]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(value)));
       await expect(api.storageOptions()).rejects.toThrow("存储");
     }
     const valid = {
-      backends: ["local", "cnb_repo", "cnb_release"],
+      backends: ["local", "github_release", "cnb_release"],
       default_storage: "cnb_release",
     };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(valid)));

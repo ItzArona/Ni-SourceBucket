@@ -44,35 +44,11 @@ const storageGuides: Array<{
   },
   {
     key: "github_release",
-    name: "GitHub Release",
+    name: "GitHub Releases",
     privacy: "隐私高 · 仅私有仓库访问",
     tone: "high",
     limitation:
       "依赖已初始化的私有可写仓库；单文件受应用上传上限及 GitHub Release 服务与 API 速率限制。",
-  },
-  {
-    key: "github_contents",
-    name: "GitHub Contents",
-    privacy: "隐私高 · 仅私有仓库访问",
-    tone: "high",
-    limitation:
-      "单对象上限 10 MiB，不适合大型整合包；频繁写入会持续增加仓库 Git 历史体积。",
-  },
-  {
-    key: "github_gist",
-    name: "GitHub Gist",
-    privacy: "隐私中 · 未公开列表 + AES-256-GCM 加密",
-    tone: "medium",
-    limitation:
-      "Secret Gist 仅未公开列表而非严格私有；加密前单文件上限 512 KiB，仅支持具 Gist 权限的 PAT（不支持 GitHub App），丢失主密钥将无法解密。",
-  },
-  {
-    key: "cnb_repo",
-    name: "CNB Repo",
-    privacy: "隐私高 · 仅私有仓库访问",
-    tone: "high",
-    limitation:
-      "单文件最多 10 MiB，使用独立 nsb/UUID 分支保存，不改动主分支；受 CNB 仓库容量与 API 配额限制。",
   },
   {
     key: "cnb_release",
@@ -93,13 +69,13 @@ const githubAuthGuides: Array<{
     name: "Personal Access Token (PAT)",
     badge: "适合个人工坊",
     limitation:
-      "绑定个人 GitHub 账号，换号或吊销需重新签发；Fine-grained PAT 存在有效期需定期轮换；仅授仓库 Contents 权限时无法写入 Gist（需额外开启 Gist 权限），且共享个人 API 速率配额。",
+      "授权目标私有仓库的 Contents 读写权限，用于管理 Releases；PAT 需定期轮换，并共享个人 API 速率配额。",
   },
   {
     name: "GitHub App",
     badge: "独立授权边界",
     limitation:
-      "安装令牌不支持 GitHub Gist 存储后端；配置流程相对复杂（需提供 App ID、Installation ID 与至少 2048 位未加密 RSA PEM 私钥）；仅能访问已显式安装授权的私有仓库。",
+      "通过安装令牌访问 Releases；配置流程相对复杂（需提供 App ID、Installation ID 与至少 2048 位未加密 RSA PEM 私钥）；仅能访问已显式安装授权的私有仓库。",
   },
 ];
 
@@ -213,7 +189,7 @@ function RuntimeEditor({
       <div className="settings-description">
         <h3>工坊基础配置</h3>
         <p>
-          默认存储决定新文件的主归档位置。下载优先级独立控制客户端取流来源；自动同步为其他可用来源保留副本，不重复同步到主来源。
+          默认存储决定新文件的主归档位置。下载优先级独立控制客户端下载来源；自动同步为其他可用来源保留副本，不重复同步到主来源。
         </p>
         <div className="mode-guide-list">
           {storageGuides.map((item) => (
@@ -266,7 +242,7 @@ function RuntimeEditor({
         </Field>
         <Field
           label="速率设置"
-          hint="优先尝试所选来源的已同步副本，不可用时自动回退。私有文件始终由 Bucket 鉴权取流。"
+          hint="按优先级选择已有副本：云端解析临时签名地址直下，本地由 Bucket 提供下载。解析失败尝试下一来源，不代理云端文件。"
         >
           <CustomSelect
             name="download_priority"
@@ -282,7 +258,7 @@ function RuntimeEditor({
         </Field>
         <Field
           label="自动同步"
-          hint="应用于新发布文件；所有可用源 / 云端源会自动排除主来源，每个云端优先使用 Releases 保留一份副本。已有版本可使用「同步文件」。"
+          hint="应用于新发布文件；所有可用源 / 云端源会自动排除主来源，每个云端使用 Releases 保留一份副本。已有版本可使用「同步文件」。"
         >
           <CustomSelect
             name="auto_sync"
@@ -297,8 +273,7 @@ function RuntimeEditor({
           />
         </Field>
         <Notice icon={<ShieldCheck size={18} />}>
-          Personal Token 仅在服务端使用，客户端得到的是 Bucket
-          的受保护下载地址，不是私有仓库裸链接。
+          云端凭据只在服务端使用；Bucket 鉴权后跳转至临时签名地址，不下发 Token 或私有仓库裸链接。已签发的地址需像下载凭证一样保管。
         </Notice>
         {!!error && <ErrorBox error={error} />}
         {saved && <Notice tone="success">设置已保存。</Notice>}
@@ -370,7 +345,7 @@ function GithubForm() {
       <div className="settings-description">
         <h3>GitHub 存储连接</h3>
         <p>
-          使用自己的私有仓库归档文件。已保存的凭证不会在页面显示，留空将保持现有配置不变。
+          使用自己的私有仓库 Releases 归档文件。已保存的凭证不会在页面显示，留空将保持现有配置不变。
         </p>
         <div className="mode-guide-list">
           {githubAuthGuides.map((item) => (

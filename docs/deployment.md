@@ -2,7 +2,7 @@
 
 [返回 README](../README.md) · [开发与测试](development.md)
 
-Ni-SourceBucket 面向单管理员的个人部署。先在本机完成初始化，再按需接入自行部署的 HTTPS 反向代理、外部隧道和 GitHub 存储。源码仓库的公开状态与应用数据的访问权限相互独立。
+Ni-SourceBucket 面向单管理员的个人部署。先在本机完成初始化，再按需接入自行部署的 HTTPS 反向代理、外部隧道和 GitHub / CNB Releases 存储。源码仓库的公开状态与应用数据的访问权限相互独立。
 
 ## 启动与配置优先级
 
@@ -18,7 +18,7 @@ Ni-SourceBucket 面向单管理员的个人部署。先在本机完成初始化�
 
 配置项先读取进程环境，再读取文件，最后使用默认值。显式空环境变量会遮蔽文件值；具有默认值的配置项可能随后回退到其默认值。`.env` 使用应用自己的解析器，不应直接 `source` 为 shell 脚本。
 
-管理台保存的公共 URL、可信代理和默认存储等运行时设置保存在 SQLite，启动时恢复，并优先于对应的初始配置。GitHub 凭据也在首次导入后由数据库保存和恢复。管理台不会重写 `.env`；监听地址、端口、目录、上传上限和启动秘密等仍需通过启动配置修改并重启。已有数据库中的运行时设置不会因只编辑 `.env` 自动被覆盖。
+管理台保存的公共 URL、可信代理和默认存储等运行时设置保存在 SQLite，启动时恢复，并优先于对应的初始配置。GitHub / CNB 凭据也在首次导入后由数据库保存和恢复。管理台不会重写 `.env`；监听地址、端口、目录、上传上限和启动秘密等仍需通过启动配置修改并重启。已有数据库中的运行时设置不会因只编辑 `.env` 自动被覆盖。
 
 配置模板见 [`.env.example`](../.env.example)。默认监听 `127.0.0.1:8480`，数据保存在 `./data`；`NSB_MAX_UPLOAD_MB` 接受 1–2048 的整数，单位为 MiB，默认 512。存储后端和文件解析器的限制会另外生效。
 
@@ -59,7 +59,7 @@ Ni-SourceBucket 面向单管理员的个人部署。先在本机完成初始化�
 
 `NSB_MASTER_KEY` 与 `NSB_SIGNING_SECRET` 均为 32 字节，显式配置时使用 64 个十六进制字符。留空时先恢复 `NSB_DATA_DIR/.vault_keys` 中的值；不存在时才生成并持久化。持久化失败会阻止启动。
 
-主密钥用于加密数据库中的 GitHub 凭据和 Secret Gist 内容。丢失或替换主密钥会使已有加密数据无法读取；升级应用时不要重新生成密钥。签名密钥也应稳定保存。
+主密钥用于加密数据库中的 GitHub / CNB 凭据。丢失或替换主密钥会使已有加密数据无法读取；升级应用时不要重新生成密钥。签名密钥也应稳定保存。
 
 真实 `.env`、`.vault_keys`、PAT、私钥、数据库、文件和备份都应保存在私有目录，不能提交到源码仓库。Windows 应使用专用低权限账户，并通过 NTFS ACL 保护配置和数据目录；不要将应用对部分文件的权限处理视为整个数据目录的隔离保证。
 
@@ -70,16 +70,13 @@ Ni-SourceBucket 面向单管理员的个人部署。先在本机完成初始化�
 | 后端              | 要求与限制                                                                 |
 | ----------------- | -------------------------------------------------------------------------- |
 | `github_release`  | 私有、可写仓库，目标分支已有提交；文件受应用上传限制和 GitHub 服务限制约束 |
-| `github_contents` | 私有、可写仓库；单对象最多 10 MiB，下载使用保存的不可变 blob SHA           |
-| `github_gist`     | 加密前最多 512 KiB；仅支持具有 Gist 权限的 PAT，内容先经 AES-256-GCM 加密  |
 
-Secret Gist 只是 unlisted，持有链接的人可以访问远端内容，不具备私有仓库的访问控制。保留加密密钥与数据库元数据，不要把 Gist 原始链接当作应用授权的替代方式。
 
 ### PAT
 
 设置 `NSB_GITHUB_AUTH_MODE=pat`，通过秘密管理器或受保护配置提供 `NSB_GITHUB_TOKEN`，`NSB_GITHUB_REPO` 使用 `owner/repo` 格式，分支由 `NSB_GITHUB_BRANCH` 指定。
 
-仓库存储优先使用只覆盖目标仓库、具有 Contents 读写权限的 fine-grained PAT。Gist 需要相应的 Gist 权限；不要假设仅授权仓库的 Token 也能写入 Gist。
+优先使用只覆盖目标私有仓库、具有 Contents 读写权限的 fine-grained PAT，用于读写 Releases。
 
 ### GitHub App 安装凭据
 
@@ -90,7 +87,7 @@ Secret Gist 只是 unlisted，持有链接的人可以访问远端内容，不�
 - `NSB_GITHUB_APP_PRIVATE_KEY_PATH`：本机可读、未加密的 RSA PEM 路径，密钥至少 2048 位。
 - `NSB_GITHUB_REPO` / `NSB_GITHUB_BRANCH`：目标私有仓库和已初始化的分支。
 
-将 App 安装到目标仓库并授予 Contents 读写权限。App 安装 Token 不支持 Gist；这套配置用于访问存储，不是本应用的 OAuth 用户登录或浏览器安装向导。
+将 App 安装到目标仓库并授予 Contents 读写权限。这套配置用于访问存储，不是本应用的 OAuth 用户登录或浏览器安装向导。
 
 ### 保存、断开与建库
 
@@ -99,6 +96,26 @@ Secret Gist 只是 unlisted，持有链接的人可以访问远端内容，不�
 使用 App 创建仓库时，仅支持满足相应权限要求的组织安装：all-repository 范围以及 Administration / Contents 写权限。不满足时，可自行创建并初始化私有仓库，再授权 App。
 
 已保存凭据在数据库中加密，HTTP 响应仅提供配置状态。API 中省略认证模式会保留原模式；同一模式下留空秘密会保留原值，明确设置 `auth_mode="none"` 才会断开并清除凭据。原始 `.env` 和 PEM 依然是明文，导入数据库后仍需单独保护。
+
+## CNB 存储
+
+本地始终可用；CNB 连接方式仅支持 Personal Token。配置 `NSB_CNB_AUTH_MODE=pat`、`NSB_CNB_TOKEN`、`NSB_CNB_REPO`、`NSB_CNB_BRANCH`，或在「工坊设置 → CNB 存储」保存。仓库路径支持多级组织，不填写完整网址。预先创建 Private 仓库并初始化目标分支；授权 `repo-basic-info:r`、`repo-code:r`、`repo-release:rw`。令牌加密保存在数据库，留空保留、显式断开清除，不会删除远端文件。
+
+上传使用 Releases 附件的永久保留策略（`ttl=0`），这不代表下载地址永久有效。客户端下载由服务端请求 `share=true` 的限时签名地址，CNB 文档标注有效期 12 小时、最多下载 10 次；重试和分片请求可能消耗次数，不要长期缓存或持久化该地址。官方依据：[CNB OpenAPI](https://api.cnb.cool/)。
+
+## 下载来源与同步
+
+可选存储仅为 `local`、`github_release`、`cnb_release`；未连接的云端不会出现在发布和同步选项里。下载优先级（`NSB_DOWNLOAD_PRIORITY`）为：
+
+- `cnb`：CNB → GitHub → 本地。
+- `github`：GitHub → CNB → 本地。
+- `local`：本地 → CNB → GitHub。
+
+只选择该版本已经持有的副本，不自动生成文件。云端先在服务端鉴权解析签名地址，再以 `307` 跳转给客户端；本地副本直接由 Bucket 提供并支持 Range / ETag。**不代理云端下载**，供应商只返回文件体而不返回可信签名跳转时按失败处理。签名解析失败可尝试下一已有来源；跳转发出后，客户端需自行处理 CDN 失败并重新请求 Bucket。GitHub 不承诺固定签名有效期。
+
+`NSB_AUTO_SYNC` 支持 `all` / `cloud` / `local` / `github` / `cnb` / `off`。自动同步仅作用于新发布，并排除主来源；默认来源与单独同步到同一来源的选项互斥。已有发布使用「同步文件」按钮。同步失败保留成功的主发布并返回 `sync_failures`，可手动重试；显式同步本身仍需要服务端读取来源文件，不是客户端下载代理回退。
+
+签名 URL 本身是临时访问凭证。不要记录、公开缓存或转发 Bucket 认证头至 CDN。撤销 Bucket Token 或能力链接，不保证已经签发的供应商 URL 立即失效；能力链接的用量代表访问入口消费，云端下载计数代表签名跳转发放，不是 CDN 完整传输证明。
 
 ## HTTPS、外部隧道与可信代理
 
@@ -157,9 +174,11 @@ curl --fail-with-body -H "Authorization: Bearer $NSB_API_TOKEN" \
 : "${PROJECT_ID:?Select a project ID}"
 : "${VERSION_ID:?Select a version ID}"
 curl --fail-with-body -H "Authorization: Bearer $NSB_API_TOKEN" \
-  --output artifact.jar \
+  --location --proto-redir =https --output artifact.jar \
   "$BASE/api/v1/projects/$PROJECT_ID/versions/$VERSION_ID/download"
 ```
+
+下载示例仅使用 `Authorization`（curl 跨主机跳转默认会移除），不要改成 `x-api-key` 后盲目跟随外部跳转，也不要使用 `--location-trusted`。本地 HTTP 下载无需重定向；云端 CDN 跳转仅允许 HTTPS。
 
 Windows PowerShell 调用 curl 时使用 `curl.exe` 并按 PowerShell 语法传参，避免旧版 `curl` 别名。
 
@@ -174,10 +193,10 @@ Windows PowerShell 调用 curl 时使用 `curl.exe` 并按 PowerShell 语法传�
 1. `NSB_DB_PATH` 数据库。若仍存在 SQLite `-wal` / `-shm` 文件，不要只复制 `.db`；应通过一致快照流程处理，在线备份需使用 SQLite backup / checkpoint 工具。
 2. `NSB_STORAGE_DIR` 中的完整文件，以及 `NSB_DATA_DIR/.vault_keys`；密钥必须与数据库匹配。
 3. `.env`、外部秘密管理器值及 GitHub App PEM。
-4. GitHub 仓库和 Gist 中的远端对象；它们不会因为 SQLite 已备份而自动备份到本地。
+4. GitHub / CNB Releases 中的远端对象；它们不会因为 SQLite 已备份而自动备份到本地。
 5. 自行部署的反向代理或外部隧道配置、凭据和 DNS 策略；这些不由应用代为备份。
 
-备份也包含秘密，使用加密和最小权限存储。恢复时先保持私有监听，恢复相互匹配的数据库、文件、密钥和配置，再验证管理员登录、下载、远端解密与访问控制。
+备份也包含秘密，使用加密和最小权限存储。恢复时先保持私有监听，恢复相互匹配的数据库、文件、密钥和配置，再验证管理员登录、下载、凭据解密与访问控制。
 
 升级前备份上述数据，停止旧进程后替换可执行文件，保留工作目录与密钥，启动后再验证核心流程。不要用新的初始化配置或自动生成的 vault 覆盖旧数据，也不要把重复初始化当作恢复方式。
 

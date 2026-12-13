@@ -17,9 +17,6 @@ export function validateWorkshopRuntime(
     ![
       "local",
       "github_release",
-      "github_contents",
-      "github_gist",
-      "cnb_repo",
       "cnb_release",
     ].includes(value.default_storage) ||
     !(

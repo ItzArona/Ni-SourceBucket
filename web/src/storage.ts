@@ -2,10 +2,7 @@ import type { AutoSync, StorageBackend, Version } from "./types";
 
 export const storageLabels: Record<StorageBackend, string> = {
   local: "本地",
-  github_contents: "GitHub Repo",
   github_release: "GitHub Releases",
-  github_gist: "GitHub Gists",
-  cnb_repo: "CNB Repo",
   cnb_release: "CNB Releases",
 };
 

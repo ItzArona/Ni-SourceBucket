@@ -182,10 +182,14 @@ Content-Type: application/json
 
 ## 6. 下载、缓存与错误
 
-`downloadUrl` 和 `download-url` 返回本地 `/api/v1/versions/{原生版本ID}/download`，**不是匿名签名链接**。访问该 URL 仍须同一个有项目作用域及 `download` 动作的 Token；不会把 GitHub 临时签名 URL、存储对象 Key 或服务端凭据交给客户端。图标也须携带授权。
+`downloadUrl` 和 `download-url` 返回本地 `/api/v1/versions/{原生版本ID}/download`，**不是匿名签名链接**。访问该 URL 仍须有项目作用域及 `download` 动作的 Token。鉴权后按工坊的下载优先级选择已有副本：本地文件由 Bucket 自托管下载，GitHub / CNB Releases 返回 `307 Temporary Redirect` 和可信临时签名 `Location`；**不提供云端文件代理回退**。不返回私有仓库裸链接或供应商 Token。图标仍须携带 Bucket 授权。
+
+客户端应关闭自动跨源跳转，读取 `Location` 后新建不含 `x-api-key`、`Apikey`、`Authorization`、Bucket Cookie 或 Referer 的请求。不要假定下载库会移除自定义认证头。验证目标为 HTTPS、无用户信息且是供应商资产域名，下载后核验文件大小与哈希；不要缓存、持久化或记录签名 URL。CNB 的 `share=true` 链接由供应商限制为 12 小时 / 最多 10 次下载，分片与重试需考虑该限额；GitHub 有效期不写死。
+
+签名解析失败可以选择下一个已有副本，全部失败返回 `502`，不会读取云端文件体做代理。跳转发出后的 CDN 失败由客户端处理，可重新向 Bucket 申请。撤销 Bucket 凭据不会立即收回已经发放的供应商链接。云端下载计数仅代表签名跳转发放；能力链接每次访问入口仍会消费次数，包括后续存储失败。
 
 - `/v1`、`/v2` JSON 响应：`Cache-Control: private, no-store`，`CDN-Cache-Control: no-store`。
-- 图标复用既有私有浏览器缓存与 ETag 条件请求；下载复用 `private, no-transform`、ETag，以及存储支持时的 Range。两者同样禁止 CDN 缓存，不是公开资源。
+- 图标使用私有浏览器缓存与 ETag；下载入口（含签名跳转）使用 `private, no-store, no-transform` 和 `Referrer-Policy: no-referrer`。本地文件支持 ETag 和 Range；云端能力取决于 CDN。两者同样禁止公共 CDN 缓存。
 - 反向代理、Cloudflared、CDN 不得对这些私有 API 和下载启用公共缓存或绕过鉴权。本应用不安装、启动或管理 Cloudflared。
 
 错误沿用本应用的 `{ "error": "..." }`，**没有宣称与官方所有错误体完全相同**：
@@ -199,7 +203,7 @@ Content-Type: application/json
 | `405`         | 已实现资源不支持该 HTTP 方法                                             |
 | `429`         | Token 速率限制                                                           |
 | `500` / `503` | 内部故障或必要后端能力不可用；不降级为绕过权限读取                       |
-| `502`         | 实际下载时存储不可用或返回大小不符                                       |
+| `502`         | 下载来源不可用、本地大小不符或无法取得可信签名地址                                       |
 
 指纹、featured 列表、作者接口、完整平台写操作、官方上传协议、其他游戏、上游项目代理和官方响应签名均未实现。写入、创建项目和发布仍使用管理台、原生 API 或[受限 MCP](mcp.md)。
 
@@ -228,7 +232,41 @@ $origin = [Uri]$base
 if ($download.GetLeftPart([UriPartial]::Authority) -ne $origin.GetLeftPart([UriPartial]::Authority)) {
     throw 'Unexpected download origin'
 }
-Invoke-WebRequest -UseBasicParsing -Uri $download -Headers $headers -OutFile '.\artifact.jar'
+# Use separate requests: custom API headers must NEVER follow a cloud redirect.
+Add-Type -AssemblyName System.Net.Http
+$handler = New-Object System.Net.Http.HttpClientHandler
+$handler.AllowAutoRedirect = $false
+$handler.UseCookies = $false
+$client = New-Object System.Net.Http.HttpClient($handler)
+$client.Timeout = [TimeSpan]::FromMinutes(30)
+$response = $null
+$output = $null
+try {
+    $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $download)
+    $request.Headers.Add('x-api-key', $env:NSB_API_TOKEN)
+    try {
+        $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    } finally { $request.Dispose() }
+    if ([int]$response.StatusCode -eq 307) {
+        $target = $response.Headers.Location
+        $trusted = $target.IsAbsoluteUri -and $target.Scheme -eq 'https' -and $target.UserInfo -eq '' -and $target.IsDefaultPort -and $target.Query -ne '' -and $target.Fragment -eq ''
+        $assetHost = $target.DnsSafeHost
+        $trusted = $trusted -and ($assetHost -eq 'release-assets.githubusercontent.com' -or $assetHost -eq 'objects.githubusercontent.com' -or ($assetHost -match '\.cnb\.cool$' -and $assetHost -ne 'api.cnb.cool') -or $assetHost -match '^[a-z0-9-]+\.cos\.[a-z0-9-]+\.myqcloud\.com$')
+        if (-not $trusted) { throw 'Untrusted signed download target' }
+        $response.Dispose()
+        $response = $null
+        # No default headers, API key, Authorization, Cookie or Referer on this request.
+        $response = $client.GetAsync($target, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    }
+    [void]$response.EnsureSuccessStatusCode()
+    $output = [IO.File]::Create([IO.Path]::GetFullPath('.\artifact.jar'))
+    $response.Content.CopyToAsync($output).GetAwaiter().GetResult()
+} finally {
+    if ($output) { $output.Dispose() }
+    if ($response) { $response.Dispose() }
+    $client.Dispose()
+    $handler.Dispose()
+}
 ```
 
 Bash / curl 搜索示例（`NSB_API_TOKEN` 同样为本地 Token）：

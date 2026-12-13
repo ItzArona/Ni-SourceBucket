@@ -28,10 +28,7 @@ export const typeNames: Record<string, string> = {
 };
 export const backendNames: Record<string, string> = {
   local: "本地加密存储",
-  github_contents: "GitHub Repo",
   github_release: "GitHub Releases",
-  github_gist: "GitHub Gists",
-  cnb_repo: "CNB Repo",
   cnb_release: "CNB Releases",
 };
 export function date(value: number) {

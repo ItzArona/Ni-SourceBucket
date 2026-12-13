@@ -67,20 +67,10 @@ function CnbForm({
       <div className="settings-description">
         <h3>CNB 存储连接</h3>
         <p>
-          使用 CNB 私有仓库或 Releases 归档文件，仅支持 Personal
+          使用 CNB 私有仓库的 Releases 归档文件，仅支持 Personal
           Token。凭据加密保存，留空保持原值；关闭连接会清除凭据，但不删除已有云端文件。
         </p>
         <div className="mode-guide-list">
-          <div className="mode-guide-item">
-            <div className="mode-guide-head">
-              <strong>CNB Repo</strong>
-              <span className="privacy-badge high">私有仓库</span>
-            </div>
-            <div className="mode-guide-body">
-              单文件最多 10 MiB，使用独立 nsb/UUID
-              分支保存，不修改主分支；大型文件请使用 Releases。
-            </div>
-          </div>
           <div className="mode-guide-item">
             <div className="mode-guide-head">
               <strong>CNB Releases</strong>
@@ -94,7 +84,7 @@ function CnbForm({
         </div>
         <p>
           Personal Token 需授权目标仓库，并授予
-          repo-basic-info:r、repo-code:rw、repo-release:rw。请在 CNB 中预先创建
+          repo-basic-info:r、repo-code:r、repo-release:rw。请在 CNB 中预先创建
           Private 仓库。
         </p>
       </div>
@@ -137,7 +127,7 @@ function CnbForm({
             </Field>
             <Field
               label="Releases 目标分支"
-              hint="须已初始化；Repo 文件使用隔离分支保存。"
+              hint="须已初始化；创建 Release 时使用该分支的提交。"
             >
               <input
                 name="branch"
@@ -166,8 +156,7 @@ function CnbForm({
           </>
         )}
         <Notice icon={<ShieldCheck size={18} />}>
-          只允许私有可写仓库。Bucket 在服务端完成鉴权下载，不向客户端暴露 Token
-          或仓库裸链接。
+          只允许私有可写仓库。Bucket 使用 Personal Token 申请临时签名地址，客户端直接从云端下载。签名链接由 CNB 限时限次，不包含 Token；不提供云端代理回退。
         </Notice>
         {!!error && <ErrorBox error={error} />}
         {message && <Notice tone="success">{message}</Notice>}

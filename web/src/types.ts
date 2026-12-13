@@ -7,9 +7,6 @@ export type ProjectType =
 export type StorageBackend =
   | "local"
   | "github_release"
-  | "github_contents"
-  | "github_gist"
-  | "cnb_repo"
   | "cnb_release";
 export type DownloadPriority = "cnb" | "github" | "local";
 export type AutoSync = "all" | "cloud" | "local" | "github" | "cnb" | "off";
