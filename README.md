@@ -18,33 +18,49 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 - **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理，可选启用可信入口与 Cloudflare Access JWT 校验。
 - **自包含部署**：内嵌响应式 React 管理台和纯 Go SQLite 驱动，运行不需要 Node.js、外置前端服务或 C 工具链。
 
-设计面向单管理员的个人文件托管部署，自有 `/api/v1` 管理 API，并提供沿用官方 `/v1`、`/v2` 路径的 [CurseForge 只读兼容 API](docs/API.md)，用于访问本实例授权的 Minecraft 项目；它只能访问管理员上传的项目文件，不能用于代理 CurseForge 请求，也不兼容Modrinth API。
+设计面向单管理员的个人文件托管部署，自有 `/api/v1` 管理 API，并提供沿用官方 `/v1`、`/v2` 路径的 [CurseForge 只读兼容 API](docs/API.md)，用于访问本实例授权的 Minecraft 项目；它只能访问管理员上传的项目文件，不能用于代理 CurseForge 请求，也不兼容 Modrinth API。
 
 ## 快速开始
 
 ### 下载可执行文件
 
-从 [Releases](https://github.com/ItzArona/Ni-SourceBucket/releases/latest) 下载适合系统的压缩包。
+从 [Releases](https://github.com/Nickel-Studio/Ni-SourceBucket/releases/latest) 下载适合系统的压缩包。
 
 将可执行文件解压到私有可写目录，在该目录的终端中运行 `./ni-sourcebucket`（Windows：`.\ni-sourcebucket.exe`）。打开 <http://127.0.0.1:8480>，使用控制台的初始化 Token 创建管理员。无需另装 Go、Node.js 或数据库。
 
 ### Docker / Compose
 
-安装 Docker Engine / Docker Desktop（Linux 容器）及 Compose v2+ 后，在源码根目录运行：
+[GitHub Packages](https://github.com/orgs/Nickel-Studio/packages/container/package/ni-sourcebucket) 提供 Linux AMD64 和 ARM64 镜像。`latest` 指向最近一次镜像发布，也可使用 `sha-` 开头的标签固定版本。
+
+**拉取私有镜像前**，先用有权读取该包的 GitHub 账号执行 `docker login ghcr.io`，密码处使用具有 `read:packages` 权限的 GitHub 经典个人访问令牌。登录后任选以下一种方式启动；没有包读取权限时，可按下方说明从源码构建。
+
+**Docker**：无需下载源码，直接拉取并启动：
 
 ```sh
-docker compose up -d --build
+docker pull ghcr.io/nickel-studio/ni-sourcebucket:latest
+docker run -d --name ni-sourcebucket --init --restart unless-stopped \
+  -p 127.0.0.1:8480:8480 -v ni-sourcebucket-data:/data \
+  ghcr.io/nickel-studio/ni-sourcebucket:latest
+docker logs ni-sourcebucket
+```
+
+**Compose v2+**：下载 [compose.yaml](compose.yaml)，将 `services.sourcebucket.image` 改为 `ghcr.io/nickel-studio/ni-sourcebucket:latest`，在文件所在目录运行：
+
+```sh
+docker compose up -d --pull always --no-build
 docker compose logs sourcebucket
 ```
 
-默认只发布 `127.0.0.1:8480`。在本机浏览器打开该地址，使用首次启动日志中的初始化 Token 完成设置。数据库、本地文件及自动生成的密钥共同保存在命名卷中，容器以非 root 用户运行。不要删除数据卷；更换公网地址或端口、单独 Docker 部署、备份与升级步骤见 [Docker 部署](docs/deployment.md#docker--compose-部署)。
+如需从源码构建，保留仓库原版 `compose.yaml`，在源码根目录运行 `docker compose up -d --build`。
+
+首次启动后打开 <http://127.0.0.1:8480>，用日志中的初始化 Token 创建管理员。更换访问地址或端口时同步设置 `NSB_PUBLIC_URL`。容器以非 root 用户运行，数据库、本地文件和自动生成的密钥都在 `/data`。**升级时保留原数据卷**，不要执行 `docker compose down -v`。详见 [Docker 部署与备份](docs/deployment.md#docker--compose-部署)。
 
 ### 1. 获取源码并构建
 
 需要 **Go 1.25+**、**pnpm 10+**，以及符合 [前端 engines](web/package.json) 的 Node.js：22.x 的 22.12+、24.x 或 26+。正式构建使用 `CGO_ENABLED=0`，无需 C 编译器。
 
 ```sh
-git clone https://github.com/ItzArona/Ni-SourceBucket.git
+git clone https://github.com/Nickel-Studio/Ni-SourceBucket.git
 cd Ni-SourceBucket
 pnpm install
 ```
@@ -99,7 +115,9 @@ chmod 600 .env
 
 在管理台创建项目并上传文件。资源的发布版本号（例如 `2.4.0`）与适用 Minecraft 游戏版本（例如 `1.21.1`、`>=1.20 <1.21`）是独立信息：自动解析后仍需在发布前核对，缺少声明时手工填写。同项目已有相同发布版本号或文件名时会拒绝发布，请迭代版本号并使用新的文件名，不会静默覆盖旧文件。
 
-需要脚本或客户端访问时，创建最小权限 API Token；只读元数据和下载是不同权限，项目作用域列表为空表示不授予项目访问，`["*"]` 表示显式允许全部项目。MCP 服务另需在工坊设置中显式开启，客户端不能用浏览器 Cookie 替代 `Apikey`。
+为脚本或客户端创建 API Token 时，只授予所需权限。读取元数据和下载文件是不同权限。到期时间可选，留空表示永不过期，仍可随时撤销。项目列表为空表示不授予项目访问，`["*"]` 表示显式允许全部项目。
+
+还没有项目时，也可以先通过 MCP 建项：在工坊设置中开启 MCP，创建 Token 时选择「全部项目」并授予「创建与编辑项目」（`projects:write`）。客户端通过 `Apikey` 请求头传入 Token，不能用浏览器 Cookie 替代。
 
 业务 API 和文件下载均受认证保护；登录、首次初始化和健康检查保留必要入口。限时下载链接本身就是访问凭证，不需要另附登录信息，应像 Token 一样妥善保管。
 
@@ -129,7 +147,7 @@ GitHub 凭据用于存储访问，不用于本应用登录；App 模式配置 Ap
 
 ## 开发与验证
 
-[变更记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [提交 Issue](https://github.com/ItzArona/Ni-SourceBucket/issues/new/choose) · [私密报告安全问题](SECURITY.md)
+[变更记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [提交 Issue](https://github.com/Nickel-Studio/Ni-SourceBucket/issues/new/choose) · [私密报告安全问题](SECURITY.md)
 
 正式构建脚本包含前端类型检查、前端测试、生产资源校验与 Go 全包测试。还可以执行 `go vet`、竞态检测及真实单文件 HTTP / Edge 浏览器 E2E，命令及新功能验收矩阵见[开发文档](docs/development.md)。
 
