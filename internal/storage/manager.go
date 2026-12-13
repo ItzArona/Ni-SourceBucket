@@ -149,19 +149,7 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if backend == "cnb_release" {
 		return m.putCNB(ctx, key, filename, projectID, version, f, size)
 	}
-	s := m.githubSettings()
-	info, token, err := m.validateRepository(ctx, s)
-	if err != nil {
-		return domain.StoredObject{}, err
-	}
-	branch := s.config.Branch
-	if branch == "" {
-		branch = info.DefaultBranch
-	}
-	if branch == "" {
-		return domain.StoredObject{}, errors.New("GitHub repository is empty; initialize a branch before storing objects")
-	}
-	return m.putRelease(ctx, s, token, info.FullName, branch, key, filename, projectID, version, f, size)
+	return m.putRelease(ctx, key, filename, projectID, version, f, size)
 }
 
 // Open reads local files or cloud bytes for explicit synchronization only.

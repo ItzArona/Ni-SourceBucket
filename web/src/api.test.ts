@@ -142,8 +142,14 @@ describe("translated API failures", () => {
 describe("storage gateway failures", () => {
   const upload = () => api.uploadVersion("p", new FormData());
   const sync = () => api.syncVersion("p", "v", "cnb_release");
+  const syncGitHub = () => api.syncVersion("p", "v", "github_release");
 
   it.each([
+    ["GitHub repository validation failed", "GitHub 仓库验证失败"],
+    ["GitHub branch validation failed", "无法读取 GitHub 目标分支"],
+    ["GitHub release creation failed", "GitHub 创建 Release 失败"],
+    ["GitHub asset upload failed", "GitHub 附件上传失败"],
+    ["GitHub asset verification failed", "无法确认 GitHub 附件"],
     ["CNB repository validation failed", "CNB 仓库验证失败"],
     ["CNB release creation failed", "CNB 创建 Release 失败"],
     ["CNB upload URL request failed", "CNB 附件上传与确认地址"],
@@ -159,7 +165,10 @@ describe("storage gateway failures", () => {
       "fetch",
       vi.fn(async () => response({ error }, 502))
     );
-    for (const write of [upload, sync]) {
+    for (const write of [
+      upload,
+      error.startsWith("GitHub") ? syncGitHub : sync,
+    ]) {
       await expect(write()).rejects.toMatchObject({
         status: 502,
         message: expect.stringContaining(expected),
@@ -170,11 +179,12 @@ describe("storage gateway failures", () => {
   it("never echoes unknown gateway details or retries a write", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    for (const write of [upload, sync]) {
+    for (const write of [upload, sync, syncGitHub]) {
       for (const reply of [
         response({ error: null }, 502),
         new Response("<html>gateway</html>", { status: 502 }),
         response({ error: "CNB asset confirmation failed: private URL" }, 502),
+        response({ error: "GitHub asset upload failed: private URL" }, 502),
         response({ error: "constructor" }, 502),
       ]) {
         fetch.mockClear().mockResolvedValueOnce(reply);

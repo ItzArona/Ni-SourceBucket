@@ -13,9 +13,29 @@ import (
 	"ni-sourcebucket/internal/domain"
 )
 
-func (m *Manager) putRelease(ctx context.Context, s githubSettings, token, repo, branch, key, filename, projectID, version string, source io.Reader, size int64) (domain.StoredObject, error) {
+var (
+	ErrGitHubRepository = errors.New("GitHub repository validation failed")
+	ErrGitHubBranch     = errors.New("GitHub branch validation failed")
+	ErrGitHubRelease    = errors.New("GitHub release creation failed")
+	ErrGitHubUpload     = errors.New("GitHub asset upload failed")
+	ErrGitHubAsset      = errors.New("GitHub asset verification failed")
+)
+
+func (m *Manager) putRelease(ctx context.Context, key, filename, projectID, version string, source io.Reader, size int64) (domain.StoredObject, error) {
+	s := m.githubSettings()
+	info, token, err := m.validateRepository(ctx, s)
+	if err != nil {
+		return domain.StoredObject{}, fmt.Errorf("%w: %w", ErrGitHubRepository, err)
+	}
+	repo, branch := info.FullName, s.config.Branch
+	if branch == "" {
+		branch = info.DefaultBranch
+	}
 	// A release cannot create the first commit. Fail before creating anything in
 	// an empty repository; explicit CreatePrivateRepo uses auto_init=true.
+	if branch == "" {
+		return domain.StoredObject{}, fmt.Errorf("%w: initialize a branch before storing objects", ErrGitHubBranch)
+	}
 	var commit struct {
 		SHA string `json:"sha"`
 	}
@@ -23,12 +43,12 @@ func (m *Manager) putRelease(ctx context.Context, s githubSettings, token, repo,
 	if err := m.apiJSON(ctx, "check release branch initialization", http.MethodGet, "/repos/"+repo+"/commits/"+url.PathEscape(branch), query, token, nil, &commit, http.StatusOK); err != nil {
 		var status *githubAPIError
 		if errors.As(err, &status) && (status.status == http.StatusConflict || status.status == http.StatusNotFound || status.status == http.StatusUnprocessableEntity) {
-			return domain.StoredObject{}, fmt.Errorf("%w; initialize the repository and the selected branch before creating a release", err)
+			return domain.StoredObject{}, fmt.Errorf("%w: %w; initialize the repository and the selected branch before creating a release", ErrGitHubBranch, err)
 		}
-		return domain.StoredObject{}, err
+		return domain.StoredObject{}, fmt.Errorf("%w: %w", ErrGitHubBranch, err)
 	}
 	if !validSHA(commit.SHA) {
-		return domain.StoredObject{}, errors.New("GitHub repository has no usable commit; initialize the selected branch")
+		return domain.StoredObject{}, fmt.Errorf("%w: no usable commit; initialize the selected branch", ErrGitHubBranch)
 	}
 	tag := "nsb-" + projectID + "-" + key
 	name := version
@@ -45,30 +65,30 @@ func (m *Manager) putRelease(ctx context.Context, s githubSettings, token, repo,
 		ID int64 `json:"id"`
 	}
 	if err := m.apiJSON(ctx, "create storage release", http.MethodPost, "/repos/"+repo+"/releases", nil, token, payload, &release, http.StatusCreated); err != nil {
-		return domain.StoredObject{}, err
+		return domain.StoredObject{}, fmt.Errorf("%w: %w", ErrGitHubRelease, err)
 	}
 	if release.ID <= 0 {
-		return domain.StoredObject{}, errors.New("GitHub create release: invalid release ID")
+		return domain.StoredObject{}, fmt.Errorf("%w: invalid release ID", ErrGitHubRelease)
 	}
 	// The upload endpoint is built from a returned numeric ID, never upload_url.
 	operation := "upload release asset"
-	response, err := m.request(ctx, operation, http.MethodPost, "/repos/"+repo+"/releases/"+idString(release.ID)+"/assets", url.Values{"name": []string{filename}}, token, source, size, true, "application/octet-stream")
+	response, err := m.request(ctx, operation, http.MethodPost, "/repos/"+repo+"/releases/"+idString(release.ID)+"/assets", url.Values{"name": []string{filename}}, token, source, size, true, "")
 	if err != nil {
-		return domain.StoredObject{}, m.compensateRelease(ctx, token, repo, release.ID, err)
+		return domain.StoredObject{}, m.compensateRelease(ctx, token, repo, release.ID, fmt.Errorf("%w: %w", ErrGitHubUpload, err))
 	}
 	var asset struct {
 		ID    int64  `json:"id"`
 		Size  int64  `json:"size"`
 		State string `json:"state"`
 	}
-	err = expectStatus(response, operation, http.StatusCreated)
-	if err == nil {
-		err = decodeResponse(response, operation, &asset)
+	if err = expectStatus(response, operation, http.StatusCreated); err != nil {
+		err = fmt.Errorf("%w: %w", ErrGitHubUpload, err)
+	} else if err = decodeResponse(response, operation, &asset); err != nil {
+		err = fmt.Errorf("%w: %w", ErrGitHubAsset, err)
+	} else if asset.ID <= 0 || asset.Size != size || asset.State != "uploaded" {
+		err = ErrGitHubAsset
 	}
 	response.Body.Close()
-	if err == nil && (asset.ID <= 0 || asset.Size != size || asset.State != "uploaded") {
-		err = errors.New("GitHub upload release asset: incomplete or invalid asset response")
-	}
 	if err != nil {
 		return domain.StoredObject{}, m.compensateRelease(ctx, token, repo, release.ID, err)
 	}
@@ -134,7 +154,7 @@ func (m *Manager) downloadResponse(ctx context.Context, operation string, respon
 		}
 		// Follow signed HTTPS asset redirects without Authorization, even if the
 		// injected http.Client's redirect handler would have forwarded it.
-		response, err = m.requestURL(ctx, operation, http.MethodGet, u.String(), "", nil, 0, "application/octet-stream")
+		response, err = m.requestURL(ctx, operation, http.MethodGet, u.String(), "", nil, 0, "", "application/octet-stream")
 		if err != nil {
 			return nil, 0, err
 		}

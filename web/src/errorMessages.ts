@@ -4,6 +4,16 @@ const storageWriteErrors: Record<string, string> = {
     "文件同步失败，请检查目标存储的连接和写入权限",
   "storage download failed": "无法读取源文件，请检查源存储的连接和读取权限",
   "storage integrity check failed": "源文件完整性校验失败，已停止同步",
+  "github repository validation failed":
+    "GitHub 仓库验证失败，请检查连接凭据、私有仓库名称和写入权限",
+  "github branch validation failed":
+    "无法读取 GitHub 目标分支，请确认分支名正确、已有至少一次提交且允许读取仓库内容",
+  "github release creation failed":
+    "GitHub 创建 Release 失败，请检查 Contents 写入权限和仓库的标签创建规则",
+  "github asset upload failed":
+    "GitHub 附件上传失败，请检查服务器到 uploads.github.com 的连接、文件大小和写入权限",
+  "github asset verification failed":
+    "无法确认 GitHub 附件的上传状态或大小，未记录该副本。请先核对 Release 中的附件",
   "cnb repository validation failed":
     "CNB 仓库验证失败，请检查个人令牌和私有仓库的写入权限",
   "cnb release creation failed":

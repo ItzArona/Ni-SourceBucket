@@ -20,6 +20,8 @@ type backendAvailability interface {
 
 func storageWriteFailure(w http.ResponseWriter, err error, fallback string) {
 	for _, stage := range []error{
+		storage.ErrGitHubRepository, storage.ErrGitHubBranch, storage.ErrGitHubRelease,
+		storage.ErrGitHubUpload, storage.ErrGitHubAsset,
 		storage.ErrCNBRepository, storage.ErrCNBRelease, storage.ErrCNBUploadURL,
 		storage.ErrCNBUpload, storage.ErrCNBConfirm, storage.ErrCNBReadback,
 	} {

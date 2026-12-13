@@ -88,10 +88,15 @@ func (m *Manager) request(ctx context.Context, operation, method, path string, q
 	if err != nil {
 		return nil, err
 	}
-	return m.requestURL(ctx, operation, method, endpoint, token, body, size, accept)
+	// An asset upload sends binary data but receives JSON metadata.
+	contentType := "application/json"
+	if upload {
+		contentType = "application/octet-stream"
+	}
+	return m.requestURL(ctx, operation, method, endpoint, token, body, size, contentType, accept)
 }
 
-func (m *Manager) requestURL(ctx context.Context, operation, method, endpoint, token string, body io.Reader, size int64, accept string) (*http.Response, error) {
+func (m *Manager) requestURL(ctx context.Context, operation, method, endpoint, token string, body io.Reader, size int64, contentType, accept string) (*http.Response, error) {
 	if err := checkContext(ctx); err != nil {
 		return nil, err
 	}
@@ -109,11 +114,7 @@ func (m *Manager) requestURL(ctx context.Context, operation, method, endpoint, t
 		if size == 0 {
 			req.Body = http.NoBody
 		}
-		if accept == "application/octet-stream" && method == http.MethodPost {
-			req.Header.Set("Content-Type", "application/octet-stream")
-		} else {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		req.Header.Set("Content-Type", contentType)
 	}
 	if accept == "" {
 		accept = "application/vnd.github+json"

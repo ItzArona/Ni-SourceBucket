@@ -228,6 +228,9 @@ func TestReleaseUploadDownloadAndObjectOnlyDelete(t *testing.T) {
 				case "GET /repos/owner/repo/commits/main":
 					writeJSON(t, w, http.StatusOK, map[string]string{"sha": testSHA})
 				case "POST /repos/owner/repo/releases":
+					if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Accept") != "application/vnd.github+json" {
+						t.Fatal("release creation must send and accept JSON")
+					}
 					var request struct {
 						Tag    string `json:"tag_name"`
 						Target string `json:"target_commitish"`
@@ -242,7 +245,10 @@ func TestReleaseUploadDownloadAndObjectOnlyDelete(t *testing.T) {
 					writeJSON(t, w, http.StatusCreated, map[string]any{"id": 101, "upload_url": "https://attacker.invalid/upload"})
 				case "POST /repos/owner/repo/releases/101/assets":
 					if r.URL.Host != "uploads.github.com" || r.Header.Get("Content-Type") != "application/octet-stream" || r.ContentLength != int64(len(data)) || r.URL.Query().Get("name") != "mod file.jar" {
-						t.Fatalf("binary upload request invalid: %s %#v", r.URL, r.Header)
+						t.Fatal("binary upload request invalid")
+					}
+					if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
+						t.Fatalf("asset upload must accept JSON metadata, got %q", got)
 					}
 					body, err := io.ReadAll(r.Body)
 					if err != nil || !bytes.Equal(body, data) {
@@ -308,35 +314,43 @@ func TestReleaseUploadDownloadAndObjectOnlyDelete(t *testing.T) {
 
 func TestReleaseFailureCompensatesOnlyCreatedRelease(t *testing.T) {
 	for _, tc := range []struct {
-		name                          string
-		empty, existing, cleanupFails bool
+		name         string
+		stage        error
+		cleanupFails bool
 	}{
-		{name: "upload fails"},
-		{name: "cleanup fails", cleanupFails: true},
-		{name: "existing tag", existing: true},
-		{name: "empty repository", empty: true},
+		{name: "read-only repository", stage: ErrGitHubRepository},
+		{name: "empty repository", stage: ErrGitHubBranch},
+		{name: "existing tag", stage: ErrGitHubRelease},
+		{name: "upload fails", stage: ErrGitHubUpload},
+		{name: "cleanup fails", stage: ErrGitHubUpload, cleanupFails: true},
+		{name: "incomplete asset", stage: ErrGitHubAsset},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			created, cleaned := 0, 0
+			created, cleaned, uploads := 0, 0, 0
 			m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /repos/owner/repo":
-					writeJSON(t, w, http.StatusOK, repoJSON(true, true, "owner/repo"))
+					writeJSON(t, w, http.StatusOK, repoJSON(true, tc.stage != ErrGitHubRepository, "owner/repo"))
 				case "GET /repos/owner/repo/commits/main":
-					if tc.empty {
+					if tc.stage == ErrGitHubBranch {
 						w.WriteHeader(http.StatusConflict)
 						fmt.Fprint(w, testToken+" private-empty-body")
 					} else {
 						writeJSON(t, w, http.StatusOK, map[string]string{"sha": testSHA})
 					}
 				case "POST /repos/owner/repo/releases":
-					if tc.existing {
+					if tc.stage == ErrGitHubRelease {
 						w.WriteHeader(http.StatusUnprocessableEntity)
 					} else {
 						created++
 						writeJSON(t, w, http.StatusCreated, map[string]int{"id": 101})
 					}
 				case "POST /repos/owner/repo/releases/101/assets":
+					uploads++
+					if tc.stage == ErrGitHubAsset {
+						writeJSON(t, w, http.StatusCreated, map[string]any{"id": 202, "state": "starter", "size": 0})
+						return
+					}
 					w.WriteHeader(http.StatusBadGateway)
 					fmt.Fprint(w, testToken+" upstream upload body")
 				case "DELETE /repos/owner/repo/releases/101":
@@ -355,18 +369,18 @@ func TestReleaseFailureCompensatesOnlyCreatedRelease(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err := m.Put(context.Background(), "github_release", testKey, "mod.jar", testSource(t, []byte("x")), "project-1", "1")
-			if err == nil || strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), "upstream upload body") {
+			if !errors.Is(err, tc.stage) || strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), "upstream upload body") {
 				t.Fatalf("release failure: %v", err)
 			}
-			if tc.empty && !strings.Contains(err.Error(), "initialize") {
+			if tc.stage == ErrGitHubBranch && !strings.Contains(err.Error(), "initialize") {
 				t.Fatal("empty repository error lacks initialization guidance")
 			}
-			if tc.empty || tc.existing {
-				if cleaned != 0 || created != 0 {
-					t.Fatal("deleted an unowned/pre-existing release")
+			if tc.stage == ErrGitHubUpload || tc.stage == ErrGitHubAsset {
+				if created != 1 || uploads != 1 || cleaned != 1 {
+					t.Fatalf("expected exactly one create/upload/cleanup, got %d/%d/%d", created, uploads, cleaned)
 				}
-			} else if created != 1 || cleaned != 1 {
-				t.Fatal("own release was not compensated")
+			} else if cleaned != 0 || created != 0 || uploads != 0 {
+				t.Fatal("modified an unowned/pre-existing release")
 			}
 			if tc.cleanupFails && !strings.Contains(err.Error(), "HTTP 403") {
 				t.Fatal("compensation error swallowed")
