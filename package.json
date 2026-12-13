@@ -1,6 +1,6 @@
 {
   "name": "ni-sourcebucket",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Self-hosted private Minecraft file hosting platform (Go + embedded React UI)",
   "private": true,
   "license": "MIT",
