@@ -1,0 +1,66 @@
+name: 故障报告
+description: 功能异常、安装失败或行为与预期不符
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是公开页面。安全问题请改用[私密报告](https://github.com/ItzArona/Ni-SourceBucket/security/advisories/new)。
+        请勿粘贴完整请求、签名地址、Cookie、Token、API Key、私钥、配置文件或数据库。
+  - type: input
+    id: version
+    attributes:
+      label: Ni-SourceBucket 版本或提交号
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: 部署方式
+      options:
+        - Release 二进制
+        - Docker Compose
+        - Docker
+        - 源码构建或开发服务器
+        - 其他（请在运行环境中说明）
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 系统和架构、浏览器或客户端版本；如相关，注明存储来源和反向代理类型。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 最小复现步骤
+      placeholder: |
+        1. 使用测试数据创建……
+        2. 进入……
+        3. 点击……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附脱敏后的错误提示、状态码或截图，注明是否每次都发生。
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已检查正文及附件，移除了凭据、签名链接和私人数据。
+          required: true

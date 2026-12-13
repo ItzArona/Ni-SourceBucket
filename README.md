@@ -22,6 +22,14 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 
 ## 快速开始
 
+### 下载可执行文件
+
+从 [Releases](https://github.com/ItzArona/Ni-SourceBucket/releases/latest) 下载适合系统的压缩包和同一版本的 `SHA256SUM.txt`。Windows x64 选 `windows-amd64.zip`，Linux x64 选 `linux-amd64.tar.gz`，Apple Silicon Mac 选 `darwin-arm64.tar.gz`（按文件名后缀识别）。
+
+解压前用 PowerShell 的 `Get-FileHash -Algorithm SHA256`、Linux 的 `sha256sum` 或 macOS 的 `shasum -a 256` 计算**压缩包**的摘要，与清单中同名文件一行对照。不一致时不要运行。
+
+将唯一的可执行文件解压到私有可写目录，在该目录的终端中运行 `./ni-sourcebucket`（Windows：`.\ni-sourcebucket.exe`）。打开 <http://127.0.0.1:8480>，使用控制台的初始化 Token 创建管理员。无需另装 Go、Node.js 或数据库。
+
 ### Docker / Compose
 
 安装 Docker Engine / Docker Desktop（Linux 容器）及 Compose v2+ 后，在源码根目录运行：
@@ -99,11 +107,11 @@ chmod 600 .env
 
 ## 选择存储
 
-| 后端              | 适用方式                                | 主要限制                                       |
-| ----------------- | --------------------------------------- | ---------------------------------------------- |
-| `local`           | 默认保存在本机磁盘                      | 使用应用授权下载，不公开挂载存储目录           |
-| `github_release`  | 将文件保存到用户控制的私有仓库 Releases | 目标分支须已初始化；受应用及 GitHub 服务限制   |
-| `cnb_release` | 私有仓库 Releases，使用 Personal Token | 目标分支须已初始化；受 CNB 配额约束 |
+| 后端             | 适用方式                                | 主要限制                                     |
+| ---------------- | --------------------------------------- | -------------------------------------------- |
+| `local`          | 默认保存在本机磁盘                      | 使用应用授权下载，不公开挂载存储目录         |
+| `github_release` | 将文件保存到用户控制的私有仓库 Releases | 目标分支须已初始化；受应用及 GitHub 服务限制 |
+| `cnb_release`    | 私有仓库 Releases，使用 Personal Token  | 目标分支须已初始化；受 CNB 配额约束          |
 
 源码仓库可以公开，但**用于托管文件的 GitHub / CNB 仓库必须为 private**，建议单独创建。应用拒绝公开或不可写的存储仓库。
 
@@ -122,6 +130,8 @@ GitHub 凭据用于存储访问，不用于本应用登录；App 模式配置 Ap
 详细说明：[配置优先级、密钥、外部代理、API 与备份恢复](docs/deployment.md)。
 
 ## 开发与验证
+
+[变更记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [提交 Issue](https://github.com/ItzArona/Ni-SourceBucket/issues/new/choose) · [私密报告安全问题](SECURITY.md)
 
 正式构建脚本包含前端类型检查、前端测试、生产资源校验与 Go 全包测试。还可以执行 `go vet`、竞态检测及真实单文件 HTTP / Edge 浏览器 E2E，命令及新功能验收矩阵见[开发文档](docs/development.md)。
 

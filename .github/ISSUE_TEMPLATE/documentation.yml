@@ -1,0 +1,23 @@
+name: 文档反馈
+description: 指出缺失、过时或不清楚的说明
+title: "[Docs] "
+labels: [documentation]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: 文档路径和章节
+      placeholder: docs/deployment.md 中的 Docker 部署
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: 遇到的问题
+      description: 请注明所用版本、无法完成的步骤或与实际行为不符的内容。不要附带真实配置或私密链接。
+    validations:
+      required: true
+  - type: textarea
+    id: correction
+    attributes:
+      label: 建议的说明或示例

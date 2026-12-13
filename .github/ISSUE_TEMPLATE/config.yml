@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全问题
+    url: https://github.com/ItzArona/Ni-SourceBucket/security/advisories/new
+    about: 涉及访问控制、数据泄露或凭据风险时，请勿创建公开 Issue。
+  - name: 部署与配置指南
+    url: https://github.com/ItzArona/Ni-SourceBucket/blob/main/docs/deployment.md
+    about: 查阅 Docker、反向代理、存储和备份恢复配置。
