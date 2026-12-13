@@ -76,6 +76,10 @@ type publishInput struct {
 }
 
 func object(properties map[string]any, required ...string) map[string]any {
+	// A nil variadic slice encodes as null, which invalidates tools/list for strict clients.
+	if required == nil {
+		required = []string{}
+	}
 	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 }
 

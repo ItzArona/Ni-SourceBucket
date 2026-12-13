@@ -62,8 +62,9 @@ type ToolError struct {
 }
 
 type Result struct {
-	OK    bool       `json:"ok"`
-	Data  any        `json:"data,omitempty"`
+	OK bool `json:"ok"`
+	// Keep the unconstrained data schema an object: some clients reject boolean true in properties.
+	Data  any        `json:"data,omitempty" jsonschema:"Result payload for this operation."`
 	Error *ToolError `json:"error,omitempty"`
 }
 

@@ -64,21 +64,37 @@ func TestProtocolInitializeNotificationListAndCall(t *testing.T) {
 		t.Fatalf("notification: %d %s", notification.Code, notification.Body.String())
 	}
 	listed := protocolRequest(handler, http.MethodPost, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`, nil)
+	type schema struct {
+		Type                 string                    `json:"type"`
+		Properties           map[string]map[string]any `json:"properties"`
+		Required             []string                  `json:"required"`
+		AdditionalProperties any                       `json:"additionalProperties"`
+	}
 	var list struct {
 		Result struct {
 			Tools []struct {
-				Name   string         `json:"name"`
-				Input  map[string]any `json:"inputSchema"`
-				Output map[string]any `json:"outputSchema"`
+				Name   string `json:"name"`
+				Input  schema `json:"inputSchema"`
+				Output schema `json:"outputSchema"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(listed.Body.Bytes(), &list); err != nil || len(list.Result.Tools) != 9 {
 		t.Fatalf("tools/list: %d %s (%v)", listed.Code, listed.Body.String(), err)
 	}
-	for _, tool := range list.Result.Tools {
-		if !strings.HasPrefix(tool.Name, "sourcebucket_") || tool.Input["additionalProperties"] != false || tool.Output["type"] != "object" {
+	for i, tool := range list.Result.Tools {
+		if !strings.HasPrefix(tool.Name, "sourcebucket_") || tool.Input.Type != "object" || tool.Input.AdditionalProperties != false || tool.Output.Type != "object" || tool.Output.Properties["data"] == nil {
 			t.Fatalf("unbounded or unstructured tool: %+v", tool)
+		}
+		required := tool.Input.Required
+		optionalOnly := tool.Name == "sourcebucket_list_projects" || tool.Name == "sourcebucket_workshop_capabilities"
+		if required == nil || (len(required) == 0) != optionalOnly {
+			t.Errorf("tools[%d] (%s): unexpected inputSchema.required: %#v", i, tool.Name, required)
+		}
+		for _, field := range required {
+			if tool.Input.Properties[field] == nil {
+				t.Errorf("%s: required field %q has no schema", tool.Name, field)
+			}
 		}
 	}
 	called := protocolRequest(handler, http.MethodPost, callBody(t, "sourcebucket_get_project", map[string]any{"project_id": "project-one"}), nil)
@@ -92,6 +108,7 @@ func TestProtocolInvalidToolsAndArguments(t *testing.T) {
 	handler := NewHandler(backend, 1024)
 	for _, body := range []string{
 		callBody(t, "not_a_tool", map[string]any{}),
+		callBody(t, "sourcebucket_get_project", map[string]any{}),
 		callBody(t, "sourcebucket_get_project", map[string]any{"project_id": "p1", "url": "http://127.0.0.1/secret"}),
 		callBody(t, "sourcebucket_get_project", map[string]any{"project_id": "../escape"}),
 		callBody(t, "sourcebucket_create_project", map[string]any{"name": "x", "type": "mod", "id": "forged"}),
