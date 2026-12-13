@@ -1,3 +1,4 @@
+// Administrative actions require a browser session, not an API Token.
 export const tokenActions = [
   ["projects:read", "读取项目"],
   ["projects:write", "创建与编辑项目"],
@@ -8,9 +9,6 @@ export const tokenActions = [
   ["download", "下载文件"],
   ["links:read", "读取分享记录"],
   ["links:write", "创建与撤销链接"],
-  ["tokens:manage", "管理 API Token"],
-  ["settings:manage", "管理工坊设置"],
-  ["audit:read", "读取审计记录"],
 ] as const;
 export type TokenAction = (typeof tokenActions)[number][0];
 

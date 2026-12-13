@@ -11,6 +11,11 @@ import (
 	"ni-sourcebucket/internal/domain"
 )
 
+// SQLite requires expires_at > created_at. Keep an unbounded deadline in
+// storage and tokenPolicy for active counts and signed-link comparisons.
+// Only the API uses zero for a token with no expiration.
+const unboundedTokenExpiry int64 = 1<<63 - 1
+
 type tokenPolicy struct {
 	ID, UserID                       string
 	Actions, ProjectIDs, IPAllowlist []string
@@ -195,6 +200,9 @@ func scanToken(row scanner) (domain.Token, error) {
 	if err != nil {
 		return t, err
 	}
+	if t.ExpiresAt == unboundedTokenExpiry {
+		t.ExpiresAt = 0
+	}
 	t.Prefix = "nsb_key_"
 	if err := json.Unmarshal([]byte(actions), &t.Actions); err != nil {
 		return t, err
@@ -208,7 +216,7 @@ func scanToken(row scanner) (domain.Token, error) {
 
 func (s *Service) CreateToken(ctx context.Context, actor Actor, in TokenInput) (domain.Token, string, error) {
 	in.Name = strings.TrimSpace(in.Name)
-	if len(in.Name) < 1 || len(in.Name) > 128 || len(in.Actions) < 1 || len(in.Actions) > 32 || len(in.ProjectIDs) > 1024 || len(in.IPAllowlist) > 128 || in.RateLimit < 1 || in.RateLimit > 1000000 || in.ExpiresAt <= s.now().Unix() {
+	if len(in.Name) < 1 || len(in.Name) > 128 || len(in.Actions) < 1 || len(in.Actions) > 32 || len(in.ProjectIDs) > 1024 || len(in.IPAllowlist) > 128 || in.RateLimit < 1 || in.RateLimit > 1000000 {
 		return domain.Token{}, "", ErrInvalid
 	}
 	for _, action := range in.Actions {
@@ -242,6 +250,9 @@ func (s *Service) CreateToken(ctx context.Context, actor Actor, in TokenInput) (
 	}
 	for _, project := range in.ProjectIDs {
 		if project == "*" {
+			if len(in.ProjectIDs) != 1 {
+				return domain.Token{}, "", ErrInvalid
+			}
 			continue
 		}
 		var found int
@@ -249,8 +260,15 @@ func (s *Service) CreateToken(ctx context.Context, actor Actor, in TokenInput) (
 			return domain.Token{}, "", fmt.Errorf("%w: project does not exist", ErrInvalid)
 		}
 	}
+	now := s.now().Unix()
+	deadline := in.ExpiresAt
+	if deadline == 0 {
+		deadline = unboundedTokenExpiry
+	} else if deadline <= now || deadline == unboundedTokenExpiry {
+		return domain.Token{}, "", ErrInvalid
+	}
 	var existing int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM api_tokens WHERE user_id=? AND revoked=0 AND expires_at>?", actor.ID, s.now().Unix()).Scan(&existing); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM api_tokens WHERE user_id=? AND revoked=0 AND expires_at>?", actor.ID, now).Scan(&existing); err != nil {
 		return domain.Token{}, "", err
 	}
 	if existing >= 1000 {
@@ -267,12 +285,12 @@ func (s *Service) CreateToken(ctx context.Context, actor Actor, in TokenInput) (
 	actions, _ := json.Marshal(in.Actions)
 	projects, _ := json.Marshal(in.ProjectIDs)
 	ips, _ := json.Marshal(in.IPAllowlist)
-	token := domain.Token{ID: id, Name: in.Name, Prefix: "nsb_key_", Actions: in.Actions, ProjectIDs: in.ProjectIDs, IPAllowlist: in.IPAllowlist, RateLimit: in.RateLimit, ExpiresAt: in.ExpiresAt, CreatedAt: s.now().Unix()}
-	_, err = tx.ExecContext(ctx, `INSERT INTO api_tokens(id,secret_hash,user_id,name,actions_json,project_ids_json,ip_allowlist_json,rate_limit,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, hash[:], actor.ID, in.Name, string(actions), string(projects), string(ips), in.RateLimit, in.ExpiresAt, token.CreatedAt)
+	token := domain.Token{ID: id, Name: in.Name, Prefix: "nsb_key_", Actions: in.Actions, ProjectIDs: in.ProjectIDs, IPAllowlist: in.IPAllowlist, RateLimit: in.RateLimit, ExpiresAt: in.ExpiresAt, CreatedAt: now}
+	_, err = tx.ExecContext(ctx, `INSERT INTO api_tokens(id,secret_hash,user_id,name,actions_json,project_ids_json,ip_allowlist_json,rate_limit,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, hash[:], actor.ID, in.Name, string(actions), string(projects), string(ips), in.RateLimit, deadline, token.CreatedAt)
 	if err != nil {
 		return domain.Token{}, "", mapDBError(err)
 	}
-	if err := insertAudit(ctx, tx, actor.ID, "token.create", id, actor.ip, 201, s.now().Unix()); err != nil {
+	if err := insertAudit(ctx, tx, actor.ID, "token.create", id, actor.ip, 201, now); err != nil {
 		return domain.Token{}, "", err
 	}
 	if err := tx.Commit(); err != nil {

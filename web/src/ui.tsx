@@ -396,7 +396,16 @@ export function CustomSelect({
       }
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      const root = rootRef.current;
+      if (root?.contains(event.target as Node)) {
+        // Dismiss the list without cancelling its enclosing dialog.
+        event.preventDefault();
+        root
+          .querySelector<HTMLButtonElement>(".custom-select-trigger")
+          ?.focus();
+      }
+      setOpen(false);
     }
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);

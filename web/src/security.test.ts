@@ -33,7 +33,7 @@ describe("confirmed security contracts", () => {
     expect(passwordError("short")).toBe("密码长度需在 12 到 72 字节之间");
   });
 
-  it("offers exactly the confirmed actions", () => {
+  it("offers only actions that an API token can receive", () => {
     expect(tokenActions.map(([value]) => value)).toEqual([
       "projects:read",
       "projects:write",
@@ -44,10 +44,12 @@ describe("confirmed security contracts", () => {
       "download",
       "links:read",
       "links:write",
-      "tokens:manage",
-      "settings:manage",
-      "audit:read",
     ]);
+    const form = new FormData();
+    for (const action of ["tokens:manage", "settings:manage", "audit:read"]) {
+      form.append("actions", action);
+    }
+    expect(selectedActions(form)).toEqual([]);
   });
 
   it("does not grant permissions by default or accept obsolete actions", () => {
@@ -91,6 +93,16 @@ describe("explicit project authorization", () => {
     form.set("project_scope", "all");
     form.append("project_ids", "project-a");
     expect(selectedProjects(form, ["project-a"])).toEqual(["*"]);
+  });
+
+  it("allows explicit all-project scope before the first MCP project exists", () => {
+    const form = new FormData();
+    form.set("project_scope", "all");
+    form.append("actions", "projects:write");
+    expect(selectedProjects(form, [])).toEqual(["*"]);
+    expect(selectedActions(form)).toEqual(["projects:write"]);
+    form.set("project_scope", "scoped");
+    expect(selectedProjects(form, [])).toEqual([]);
   });
 
   it("does not infer all-project access from a wildcard checkbox", () => {

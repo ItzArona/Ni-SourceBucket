@@ -1,13 +1,20 @@
 import { useState, type FormEvent } from "react";
-import { KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  CalendarDays,
+  KeyRound,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { ExpiryPicker, formatTokenExpiry } from "../components/ExpiryPicker";
 import { api } from "../api";
 import type { ApiToken } from "../types";
 import { selectedActions, selectedProjects, tokenActions } from "../security";
 import {
+  CustomSelect,
   date,
   Empty,
   ErrorBox,
-  expiry,
   Field,
   Heading,
   Loading,
@@ -25,6 +32,8 @@ export function Tokens() {
   const projects = useLoad(() => api.projects());
   const [creating, setCreating] = useState(false);
   const [projectScope, setProjectScope] = useState("scoped");
+  const [expiresAt, setExpiresAt] = useState(0);
+  const [editingExpiry, setEditingExpiry] = useState(false);
   const [created, setCreated] = useState<{
     token: ApiToken;
     secret: string;
@@ -34,6 +43,8 @@ export function Tokens() {
   const [busy, setBusy] = useState(false);
   function openCreation() {
     setProjectScope("scoped");
+    setExpiresAt(0);
+    setEditingExpiry(false);
     setError(null);
     setCreating(true);
   }
@@ -45,8 +56,7 @@ export function Tokens() {
       setError(new Error("请至少授予一项权限。"));
       return;
     }
-    const expires = expiry(text(form, "expires_at"));
-    if (expires && expires <= Date.now() / 1000) {
+    if (expiresAt !== 0 && expiresAt <= Date.now() / 1000) {
       setError(new Error("到期时间必须晚于现在。"));
       return;
     }
@@ -62,7 +72,7 @@ export function Tokens() {
         ),
         ip_allowlist: split(form.get("ip_allowlist")),
         rate_limit: Number(form.get("rate_limit")),
-        expires_at: expires,
+        expires_at: expiresAt,
       });
       setCreating(false);
       setCreated(result);
@@ -146,9 +156,8 @@ export function Tokens() {
                 <div className="token-meta">
                   <span>创建于 {date(token.created_at)}</span>
                   <span>
-                    {token.expires_at
-                      ? `${date(token.expires_at)} 到期`
-                      : "未设置到期"}
+                    {formatTokenExpiry(token.expires_at)}
+                    {token.expires_at ? " 到期" : ""}
                   </span>
                   <span>最近使用 {date(token.last_used_at)}</span>
                   <span>{token.rate_limit} 次 / 分钟</span>
@@ -168,8 +177,8 @@ export function Tokens() {
             一个用途，一枚 Token。需要自动下载时，不必赋予发布与删除权限。
             <br />
             <br />
-            完整密钥仅在创建时显示一次，若遗失请撤销后重新生成。请求时请通过
-            Authorization 或 x-api-key 请求头传递。
+            完整密钥仅在创建时显示一次，若遗失请撤销后重新生成。REST API 使用
+            Authorization 或 x-api-key 请求头，MCP 仅使用 Apikey 请求头。
           </p>
           <pre>
             {
@@ -209,42 +218,52 @@ export function Tokens() {
             <Notice>
               如需创建限时分享链接，请同时勾选「创建与撤销链接」与「下载文件」。
             </Notice>
-            <Field label="项目授权范围" hint="可限定指定项目，或授权全部项目。">
-              <select
+            <Field
+              label="项目授权范围"
+              hint={
+                projectScope === "scoped"
+                  ? "未选择项目时，Token 不具备项目访问权限。"
+                  : undefined
+              }
+            >
+              <CustomSelect
                 name="project_scope"
+                ariaLabel="项目授权范围"
                 value={projectScope}
-                onChange={(event) => setProjectScope(event.target.value)}
-              >
-                <option value="scoped">指定项目</option>
-                <option value="all">全部项目</option>
-              </select>
+                onChange={setProjectScope}
+                options={[
+                  { value: "scoped", label: "指定项目" },
+                  { value: "all", label: "全部项目" },
+                ]}
+              />
             </Field>
             {projectScope === "all" ? (
               <Notice tone="warning">
                 此 Token
                 将拥有全部项目（含后续新建项目）的访问权限，请按需开启。
               </Notice>
+            ) : projects.loading ? (
+              <Loading />
+            ) : projects.error ? (
+              <ErrorBox error={projects.error} retry={projects.reload} />
+            ) : !projects.data?.length ? (
+              <Notice>
+                暂无可选项目。要通过 MCP
+                创建首个项目，请选择「全部项目」并勾选「创建与编辑项目」。
+              </Notice>
             ) : (
               <fieldset className="permissions">
                 <legend>指定项目</legend>
-                {projects.loading ? (
-                  <Loading />
-                ) : projects.error ? (
-                  <ErrorBox error={projects.error} retry={projects.reload} />
-                ) : !projects.data?.length ? (
-                  <p className="muted">暂无可选项目。</p>
-                ) : (
-                  projects.data.map((project) => (
-                    <label className="check-row" key={project.id}>
-                      <input
-                        type="checkbox"
-                        name="project_ids"
-                        value={project.id}
-                      />
-                      {project.name}
-                    </label>
-                  ))
-                )}
+                {projects.data.map((project) => (
+                  <label className="check-row" key={project.id}>
+                    <input
+                      type="checkbox"
+                      name="project_ids"
+                      value={project.id}
+                    />
+                    {project.name}
+                  </label>
+                ))}
               </fieldset>
             )}
             <Field
@@ -269,7 +288,17 @@ export function Tokens() {
                 />
               </Field>
               <Field label="到期时间（可选）">
-                <input name="expires_at" type="datetime-local" />
+                <button
+                  type="button"
+                  className="custom-select-trigger"
+                  aria-haspopup="dialog"
+                  aria-expanded={editingExpiry}
+                  disabled={busy}
+                  onClick={() => setEditingExpiry(true)}
+                >
+                  {formatTokenExpiry(expiresAt)}
+                  <CalendarDays size={16} aria-hidden="true" />
+                </button>
               </Field>
             </div>
             <Notice tone="warning">
@@ -289,6 +318,15 @@ export function Tokens() {
             </div>
           </form>
         </Modal>
+      )}
+      {creating && editingExpiry && (
+        <ExpiryPicker
+          value={expiresAt}
+          onClose={(seconds) => {
+            setExpiresAt(seconds);
+            setEditingExpiry(false);
+          }}
+        />
       )}
       {created && (
         <Modal title="Token 已创建" onClose={() => setCreated(null)}>

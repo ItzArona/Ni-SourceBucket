@@ -17,7 +17,7 @@ Accept: application/json
 x-api-key: <NI_SOURCEBUCKET_API_TOKEN>
 ```
 
-- 在管理台创建 Token，设置有效期、IP、速率和项目作用域。项目作用域使用**原生项目字符串 ID**，不是兼容 `modId`；空列表不授予访问，`["*"]` 才表示显式允许全部项目。
+- 在管理台创建 Token，配置 IP、速率和项目作用域。到期时间可选，默认永不过期，可随时撤销。项目作用域使用**原生项目字符串 ID**，不是兼容 `modId`；空列表不授予访问，`["*"]` 才表示显式允许全部项目。
 - 所有兼容路由至少需要 `projects:read` 和非空项目作用域。查询文件另需 `versions:read`；获取 `download-url` 及实际下载还需 `download`。建议只为下载客户端授予这三个动作。
 - 只有 `projects:read` 时可发现项目，但 `latestFiles`、`latestFilesIndexes` 为空，`mainFileId` 为 `0`；按发布版本筛选时不会借用项目默认值暴露文件信息。
 - `Authorization: Bearer <token>` 也可用。它与 `x-api-key` **二选一**，同时发送会返回 `401`。请求头大小写不敏感。

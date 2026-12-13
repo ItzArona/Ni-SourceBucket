@@ -179,5 +179,5 @@ export interface TokenInput {
   project_ids: string[];
   ip_allowlist: string[];
   rate_limit: number;
-  expires_at: number;
+  expires_at?: number;
 }

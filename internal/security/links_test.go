@@ -152,6 +152,48 @@ func TestSignedLinkTokenScopeExpiryIPRateAndRevocation(t *testing.T) {
 	}
 }
 
+func TestPermanentTokenDoesNotExtendSignedLinksOrSessions(t *testing.T) {
+	s, _ := testService(t)
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	s.now = func() time.Time { return now }
+	admin, session := adminActor(t, s)
+	project, version := publishedTestVersion(t, s, admin)
+	_, key, err := s.CreateToken(ctx, admin, TokenInput{
+		Name: "permanent", Actions: []string{ActionDownload, ActionLinksWrite},
+		ProjectIDs: []string{project.ID}, RateLimit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := s.Authenticate(ctx, key, AuthAPIKey, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateSignedLink(ctx, actor, project.ID, version.ID, SignedLinkInput{MaxUses: 2}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("link missing an expiration must be rejected", err)
+	}
+	deadline := now.Add(time.Minute)
+	_, raw, err := s.CreateSignedLink(ctx, actor, project.ID, version.ID, SignedLinkInput{ExpiresAt: deadline.Unix(), MaxUses: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveSignedLink(ctx, raw, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	now = deadline
+	if _, err := s.ResolveSignedLink(ctx, raw, "127.0.0.1"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("link survived its own deadline", err)
+	}
+	now = now.AddDate(1, 0, 0)
+	if _, err := s.Authenticate(ctx, session, AuthSession, "127.0.0.1"); err == nil {
+		t.Fatal("session unexpectedly remained active")
+	}
+	if _, err := s.Authenticate(ctx, key, AuthAPIKey, "127.0.0.1"); err != nil {
+		t.Fatal("permanent token stopped working", err)
+	}
+}
+
 func TestProjectListsRespectEmptyAndWhitelistedTokenScopes(t *testing.T) {
 	s, _ := testService(t)
 	admin, _ := adminActor(t, s)

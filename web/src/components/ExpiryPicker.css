@@ -1,0 +1,81 @@
+.modal:has(> .expiry-panel) {
+  width: min(380px, calc(100vw - 24px));
+  padding: clamp(14px, 5vw, 22px);
+}
+.expiry-panel {
+  display: grid;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.expiry-nav,
+.expiry-clock {
+  display: flex;
+  align-items: center;
+}
+.expiry-nav strong {
+  flex: 1;
+  font-size: 14px;
+  text-align: center;
+}
+.expiry-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  gap: 3px;
+}
+.expiry-grid span {
+  color: var(--muted);
+  font-size: 11px;
+  padding-block: 4px;
+}
+.expiry-grid button {
+  min-height: 36px;
+  padding: 0;
+  color: var(--ink);
+  font-size: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+.expiry-grid button[aria-current="date"] {
+  border-color: var(--line-strong);
+}
+.expiry-grid button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.expiry-grid button[aria-pressed="true"]:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.expiry-grid button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.expiry-clock {
+  gap: 7px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  font-size: 13px;
+}
+.expiry-clock small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.expiry-clock span:first-child {
+  margin-right: auto;
+}
+.expiry-clock input {
+  width: 48px;
+  text-align: center;
+  font-size: 16px;
+  padding: 6px;
+}
+.expiry-panel [role="alert"] {
+  color: var(--danger-fg);
+  font-size: 12px;
+}
+.expiry-panel .form-actions {
+  margin-top: 0;
+  justify-content: space-between;
+}
