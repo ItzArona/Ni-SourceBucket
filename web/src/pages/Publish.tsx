@@ -252,7 +252,7 @@ export function Publish() {
                   placeholder="example-2.0.0.jar"
                   required
                   maxLength={255}
-                  pattern="[^/\\\\]+"
+                  pattern={String.raw`[^\/\\]+`}
                 />
               </Field>
               <Field label="这次更新了什么？">
