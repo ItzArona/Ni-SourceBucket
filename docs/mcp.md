@@ -1,6 +1,6 @@
 # SourceBucket MCP publishing
 
-SourceBucket provides a real [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-06-18) endpoint at `/mcp`. It uses the official [`github.com/modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk) v1.3.1 with Streamable HTTP, stateless requests, and JSON responses. This SDK version preserves the application's Go 1.24 minimum (newer SDK releases require Go 1.25).
+SourceBucket provides a [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-06-18) endpoint at `/mcp`. It uses the official [`github.com/modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk) with Streamable HTTP, stateless requests, and JSON responses. See [`go.mod`](../go.mod) for the SDK version and minimum Go version.
 
 ## Enable in workshop settings
 

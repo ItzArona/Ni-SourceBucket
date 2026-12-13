@@ -4,7 +4,7 @@
 
 ## 环境
 
-- Go 1.24 或更新版本。
+- Go 1.25 或更新版本。
 - Node.js：22.x 的 22.12+、24.x 或 26+，具体约束见 [`web/package.json`](../web/package.json)。
 - pnpm 10+、Git；Windows 使用 PowerShell 5.1+，Unix 环境或 Git Bash 使用 Bash。
 - 可选：执行 Go race 检查需要本机 C 编译器；浏览器 E2E 需要 Python、Playwright 和本机 Edge / Chrome。

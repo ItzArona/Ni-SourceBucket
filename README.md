@@ -43,7 +43,7 @@ docker compose logs sourcebucket
 
 ### 1. 获取源码并构建
 
-需要 **Go 1.24+**、**pnpm 10+**，以及符合 [前端 engines](web/package.json) 的 Node.js：22.x 的 22.12+、24.x 或 26+。正式构建使用 `CGO_ENABLED=0`，无需 C 编译器。
+需要 **Go 1.25+**、**pnpm 10+**，以及符合 [前端 engines](web/package.json) 的 Node.js：22.x 的 22.12+、24.x 或 26+。正式构建使用 `CGO_ENABLED=0`，无需 C 编译器。
 
 ```sh
 git clone https://github.com/ItzArona/Ni-SourceBucket.git
