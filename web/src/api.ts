@@ -13,7 +13,7 @@ import type {
   TokenInput,
   Version,
 } from "./types";
-import { errorMessage } from "./errorMessages";
+import { errorMessage, storageWriteError } from "./errorMessages";
 import { storageLabels } from "./storage";
 
 export class ApiError extends Error {
@@ -65,14 +65,25 @@ export async function request<T>(
   try {
     payload = await response.json();
   } catch {
-    throw new ApiError(
-      `服务器未返回有效 JSON（HTTP ${response.status}）`,
-      response.status
-    );
+    // Treat a 502 gateway page like a missing error envelope.
+    if (response.status !== 502)
+      throw new ApiError(
+        `服务器未返回有效 JSON（HTTP ${response.status}）`,
+        response.status
+      );
   }
-  const envelope = payload as { data?: T; error?: unknown } | null;
+  const envelope =
+    payload && typeof payload === "object"
+      ? (payload as { data?: T; error?: unknown })
+      : null;
   if (!response.ok || (envelope && "error" in envelope)) {
     const message = typeof envelope?.error === "string" ? envelope.error : "";
+    if (
+      response.status === 502 &&
+      method === "POST" &&
+      /^\/projects\/[^/]+\/versions(?:\/[^/]+\/sync)?$/.test(path)
+    )
+      throw new ApiError(storageWriteError(message), response.status);
     throw new ApiError(message, response.status);
   }
   if (!envelope || !Object.prototype.hasOwnProperty.call(envelope, "data"))

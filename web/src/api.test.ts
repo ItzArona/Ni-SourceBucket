@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, clearCredentials, request, setCsrfToken } from "./api";
+import { api, ApiError, clearCredentials, request, setCsrfToken } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -136,5 +136,66 @@ describe("translated API failures", () => {
       status: 0,
     });
     await expect(request("/auth/login")).rejects.toBe(abort);
+  });
+});
+
+describe("storage gateway failures", () => {
+  const upload = () => api.uploadVersion("p", new FormData());
+  const sync = () => api.syncVersion("p", "v", "cnb_release");
+
+  it.each([
+    ["CNB repository validation failed", "CNB 仓库验证失败"],
+    ["CNB release creation failed", "CNB 创建 Release 失败"],
+    ["CNB upload URL request failed", "CNB 附件上传与确认地址"],
+    ["CNB asset upload failed", "CNB 附件上传失败"],
+    ["CNB asset confirmation failed", "CNB 未能确认附件"],
+    ["CNB asset verification failed", "无法从 CNB 读回并核对附件"],
+    ["storage upload failed", "文件上传失败"],
+    ["storage synchronization failed", "文件同步失败"],
+    ["storage download failed", "无法读取源文件"],
+    ["storage integrity check failed", "源文件完整性校验失败"],
+  ])("shows the safe stage for %s", async (error, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({ error }, 502))
+    );
+    for (const write of [upload, sync]) {
+      await expect(write()).rejects.toMatchObject({
+        status: 502,
+        message: expect.stringContaining(expected),
+      });
+    }
+  });
+
+  it("never echoes unknown gateway details or retries a write", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    for (const write of [upload, sync]) {
+      for (const reply of [
+        response({ error: null }, 502),
+        new Response("<html>gateway</html>", { status: 502 }),
+        response({ error: "CNB asset confirmation failed: private URL" }, 502),
+        response({ error: "constructor" }, 502),
+      ]) {
+        fetch.mockClear().mockResolvedValueOnce(reply);
+        await expect(write()).rejects.toMatchObject({
+          status: 502,
+          message:
+            "请求失败（HTTP 502），无法确认存储结果。请先刷新版本列表，核对文件的存储位置后再决定是否重试",
+        });
+        expect(fetch).toHaveBeenCalledTimes(1);
+      }
+    }
+  });
+
+  it("keeps the ordinary fallback for a non-JSON 502 on a read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("gateway", { status: 502 }))
+    );
+    await expect(request("/projects/p/versions")).rejects.toMatchObject({
+      status: 502,
+      message: "请求失败（HTTP 502）",
+    });
   });
 });

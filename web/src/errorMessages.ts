@@ -1,4 +1,35 @@
+const storageWriteErrors: Record<string, string> = {
+  "storage upload failed": "文件上传失败，请检查所选存储的连接和写入权限",
+  "storage synchronization failed":
+    "文件同步失败，请检查目标存储的连接和写入权限",
+  "storage download failed": "无法读取源文件，请检查源存储的连接和读取权限",
+  "storage integrity check failed": "源文件完整性校验失败，已停止同步",
+  "cnb repository validation failed":
+    "CNB 仓库验证失败，请检查个人令牌和私有仓库的写入权限",
+  "cnb release creation failed":
+    "CNB 创建 Release 失败，请检查目标分支是否已初始化，以及令牌是否有 repo-release:rw 权限",
+  "cnb upload url request failed":
+    "无法获取有效的 CNB 附件上传与确认地址，请检查 Release 写入权限后重试",
+  "cnb asset upload failed":
+    "CNB 附件上传失败，请检查存储配额和服务器网络后重试",
+  "cnb asset confirmation failed":
+    "CNB 未能确认附件，请检查 Release 写入权限后重试",
+  "cnb asset verification failed":
+    "无法从 CNB 读回并核对附件，请检查 Release 读取权限后重试",
+};
+
+// A gateway may replace the response after a write has started.
+export function storageWriteError(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return Object.hasOwn(storageWriteErrors, key)
+    ? storageWriteErrors[key]
+    : "请求失败（HTTP 502），无法确认存储结果。请先刷新版本列表，核对文件的存储位置后再决定是否重试";
+}
+
 const translations: Record<string, string> = {
+  ...storageWriteErrors,
+  "cnb credentials or private repository validation failed":
+    storageWriteErrors["cnb repository validation failed"],
   "invalid credentials": "身份信息无效",
   unauthorized: "身份信息无效",
   "authentication required": "需要身份验证",

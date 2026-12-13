@@ -145,10 +145,21 @@ func (m *Manager) ValidateCNB(ctx context.Context, c domain.CNBConfig) (domain.R
 	return domain.RepositoryInfo{FullName: c.Repo, Private: true, CanPush: true, DefaultBranch: c.Branch, AuthMode: "pat"}, nil
 }
 
+// Only these fixed stage errors are safe to report to a publishing client.
+// Never forward the provider response, repository or signed URLs.
+var (
+	ErrCNBRepository = errors.New("CNB repository validation failed")
+	ErrCNBRelease    = errors.New("CNB release creation failed")
+	ErrCNBUploadURL  = errors.New("CNB upload URL request failed")
+	ErrCNBUpload     = errors.New("CNB asset upload failed")
+	ErrCNBConfirm    = errors.New("CNB asset confirmation failed")
+	ErrCNBReadback   = errors.New("CNB asset verification failed")
+)
+
 func (m *Manager) putCNB(ctx context.Context, key, filename, projectID, version string, source io.Reader, size int64) (domain.StoredObject, error) {
 	c := m.CNB()
 	if _, err := m.ValidateCNB(ctx, c); err != nil {
-		return domain.StoredObject{}, err
+		return domain.StoredObject{}, fmt.Errorf("%w: %w", ErrCNBRepository, err)
 	}
 	return m.putCNBRelease(ctx, c, key, filename, projectID, version, source, size)
 }
@@ -169,11 +180,11 @@ func (m *Manager) putCNBRelease(ctx context.Context, c domain.CNBConfig, key, fi
 	tag := "nsb-" + projectID + "-" + key
 	var release cnbRelease
 	payload := map[string]any{"tag_name": tag, "target_commitish": c.Branch, "name": version, "draft": false, "make_latest": "false"}
-	if err = m.cnbJSON(ctx, http.MethodPost, "/"+c.Repo+"/-/releases", c.Token, payload, &release, http.StatusCreated); err != nil {
-		return result, err
+	if err = m.cnbJSON(ctx, http.MethodPost, "/"+c.Repo+"/-/releases", c.Token, payload, &release, http.StatusOK, http.StatusCreated); err != nil {
+		return result, fmt.Errorf("%w: %w", ErrCNBRelease, err)
 	}
 	if !validProjectID(release.ID) || release.Tag != tag {
-		return result, errors.New("invalid CNB release identity")
+		return result, fmt.Errorf("%w: invalid release identity", ErrCNBRelease)
 	}
 	base := "/" + c.Repo + "/-/releases/" + release.ID
 	defer func() {
@@ -187,52 +198,75 @@ func (m *Manager) putCNBRelease(ctx context.Context, c domain.CNBConfig, key, fi
 		URL    string `json:"upload_url"`
 		Verify string `json:"verify_url"`
 	}
-	if err = m.cnbJSON(ctx, http.MethodPost, base+"/asset-upload-url", c.Token, map[string]any{"asset_name": filename, "size": size, "overwrite": false, "ttl": 0}, &upload, 201); err != nil {
-		return result, err
+	if err = m.cnbJSON(ctx, http.MethodPost, base+"/asset-upload-url", c.Token, map[string]any{"asset_name": filename, "size": size, "overwrite": false, "ttl": 0}, &upload, 200, 201); err != nil {
+		return result, fmt.Errorf("%w: %w", ErrCNBUploadURL, err)
 	}
 	u, parseErr := url.Parse(upload.URL)
 	if parseErr != nil || !allowedCNBAssetURL(u) {
-		return result, errors.New("CNB returned an untrusted upload URL")
+		return result, fmt.Errorf("%w: untrusted upload URL", ErrCNBUploadURL)
 	}
-	verify, parseErr := url.Parse(upload.Verify)
-	api, _ := url.Parse(m.cnbBaseURL)
-	verifyPrefix := base + "/asset-upload-confirmation/"
-	if parseErr != nil || verify.User != nil || verify.Fragment != "" || verify.Opaque != "" || verify.Host != "" && (verify.Host != api.Host || verify.Scheme != api.Scheme) || !strings.HasPrefix(verify.Path, verifyPrefix) {
-		return result, errors.New("CNB returned an untrusted upload confirmation URL")
-	}
-	parts := strings.Split(strings.TrimPrefix(verify.Path, verifyPrefix), "/")
-	if len(parts) < 2 {
-		return result, errors.New("invalid CNB upload confirmation path")
-	}
-	for _, part := range parts {
-		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\\r\n") {
-			return result, errors.New("invalid CNB upload confirmation path")
-		}
+	confirmation, err := m.cnbConfirmationPath(upload.Verify, base)
+	if err != nil {
+		return result, fmt.Errorf("%w: %w", ErrCNBUploadURL, err)
 	}
 	response, err := m.cnbRequest(ctx, http.MethodPut, upload.URL, "", "application/octet-stream", "application/octet-stream", source, size)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("%w: %w", ErrCNBUpload, err)
 	}
 	response.Body.Close()
 	if response.StatusCode != 200 && response.StatusCode != 201 && response.StatusCode != 204 {
-		return result, fmt.Errorf("CNB asset upload: HTTP %d", response.StatusCode)
+		return result, fmt.Errorf("%w: HTTP %d", ErrCNBUpload, response.StatusCode)
 	}
-	// Confirmation has its own retention parameter; never inherit a temporary TTL.
-	query := verify.Query()
-	query.Set("ttl", "0")
-	confirmation := verify.EscapedPath() + "?" + query.Encode()
 	if err = m.cnbJSON(ctx, http.MethodPost, confirmation, c.Token, nil, nil, 200, 201, 204); err != nil {
-		return result, err
+		return result, fmt.Errorf("%w: %w", ErrCNBConfirm, err)
 	}
-	if err = m.cnbJSON(ctx, http.MethodGet, base, c.Token, nil, &release, 200); err != nil {
-		return result, err
+	var verified cnbRelease
+	if err = m.cnbJSON(ctx, http.MethodGet, base, c.Token, nil, &verified, 200); err != nil {
+		return result, fmt.Errorf("%w: %w", ErrCNBReadback, err)
 	}
-	for _, asset := range release.Assets {
+	if verified.ID != release.ID || verified.Tag != tag {
+		return result, fmt.Errorf("%w: inconsistent release identity", ErrCNBReadback)
+	}
+	for _, asset := range verified.Assets {
 		if asset.Name == filename && asset.Size == size && validProjectID(asset.ID) {
 			return domain.StoredObject{Backend: "cnb_release", Key: key, Repo: c.Repo, Path: filename, ReleaseRef: release.ID, AssetRef: asset.ID, Tag: tag, Size: size}, nil
 		}
 	}
-	return result, errors.New("CNB did not confirm the complete uploaded asset")
+	return result, ErrCNBReadback
+}
+
+func (m *Manager) cnbConfirmationPath(raw, base string) (string, error) {
+	verify, err := url.Parse(raw)
+	api, apiErr := url.Parse(m.cnbBaseURL)
+	if err != nil || apiErr != nil || verify.User != nil || verify.Fragment != "" || verify.Opaque != "" ||
+		(verify.Host != "" || verify.Scheme != "") && (verify.Host != api.Host || verify.Scheme != api.Scheme) {
+		return "", errors.New("untrusted CNB upload confirmation URL")
+	}
+	// asset_path is one escaped parameter, often beginning with %2F. Splitting
+	// URL.Path would decode it first and create a spurious empty segment.
+	path := verify.EscapedPath()
+	suffix, ok := strings.CutPrefix(path, base+"/asset-upload-confirmation/")
+	token, asset, found := strings.Cut(suffix, "/")
+	if !ok || !found || strings.Contains(asset, "/") {
+		return "", errors.New("invalid CNB upload confirmation path")
+	}
+	token, err = url.PathUnescape(token)
+	if err != nil || token == "" || token == "." || token == ".." || strings.ContainsAny(token, "/\\") || hasControl(token) {
+		return "", errors.New("invalid CNB upload confirmation token")
+	}
+	asset, err = url.PathUnescape(asset)
+	if err != nil || strings.Contains(asset, "\\") || hasControl(asset) {
+		return "", errors.New("invalid CNB confirmation asset path")
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(asset, "/"), "/") {
+		if part == "" || part == "." || part == ".." {
+			return "", errors.New("invalid CNB confirmation asset path")
+		}
+	}
+	// Keep the exact path encoding issued by CNB and request permanent retention.
+	query := verify.Query()
+	query.Set("ttl", "0")
+	return path + "?" + query.Encode(), nil
 }
 
 func allowedCNBAssetURL(u *url.URL) bool {

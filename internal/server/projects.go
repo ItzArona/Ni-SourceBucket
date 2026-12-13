@@ -497,7 +497,7 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 	defer release()
 	object, err := s.blobs.Put(r.Context(), backend, id, filename, source, projectID, versionNumber)
 	if err != nil {
-		fail(w, http.StatusBadGateway, "storage upload failed")
+		storageWriteFailure(w, err, "storage upload failed")
 		return
 	}
 	object, syncFailures := s.autoSyncUpload(r.Context(), object, filename, source, projectID, versionNumber)

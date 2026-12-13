@@ -18,6 +18,19 @@ type backendAvailability interface {
 	BackendAvailable(string) bool
 }
 
+func storageWriteFailure(w http.ResponseWriter, err error, fallback string) {
+	for _, stage := range []error{
+		storage.ErrCNBRepository, storage.ErrCNBRelease, storage.ErrCNBUploadURL,
+		storage.ErrCNBUpload, storage.ErrCNBConfirm, storage.ErrCNBReadback,
+	} {
+		if errors.Is(err, stage) {
+			fail(w, http.StatusBadGateway, stage.Error())
+			return
+		}
+	}
+	fail(w, http.StatusBadGateway, fallback)
+}
+
 func (s *Server) availableBackends() []string {
 	if provider, ok := s.blobs.(backendAvailability); ok {
 		return provider.AvailableBackends()
@@ -192,7 +205,7 @@ func (s *Server) syncVersion(w http.ResponseWriter, r *http.Request, v domain.Ve
 	}
 	replica, err := s.blobs.Put(r.Context(), input.Backend, key, v.Filename, file.Name(), v.ProjectID, v.VersionNumber)
 	if err != nil {
-		fail(w, 502, "storage synchronization failed")
+		storageWriteFailure(w, err, "storage synchronization failed")
 		return
 	}
 	updated, err := repo.addVersionReplica(r.Context(), v, replica)
