@@ -90,6 +90,12 @@ func JSONLimit(fileLimit int64) int64 {
 // initialize/initialized, ping, tool discovery, and tool invocation. No session
 // identifier or principal survives an HTTP request.
 func NewHandler(backend Backend, restLimit int64) http.Handler {
+	return NewHandlerWithProxy(backend, restLimit, nil)
+}
+
+// NewHandlerWithProxy permits an external Host only when the application
+// has verified both the proxy peer and its public origin for this request.
+func NewHandlerWithProxy(backend Backend, restLimit int64, trustedPublicHost func(*http.Request) bool) http.Handler {
 	limit := FileLimit(restLimit)
 	server := sdk.NewServer(&sdk.Implementation{Name: "sourcebucket", Version: "1.0.0"}, &sdk.ServerOptions{
 		Instructions: "SourceBucket publishing tools. Read workshop capabilities, inspect a locally encoded package, then create/update a project and publish a release. Never overwrite: use a new release version_number and filename when either already exists. No local filesystem or URL-fetch tools are available.",
@@ -97,10 +103,14 @@ func NewHandler(backend Backend, restLimit int64) http.Handler {
 		Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}},
 	})
 	registerTools(server, backend, limit)
-	transport := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
-		Stateless:    true,
-		JSONResponse: true,
-	})
+	getServer := func(*http.Request) *sdk.Server { return server }
+	opts := sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true}
+	direct := sdk.NewStreamableHTTPHandler(getServer, &opts)
+	// Both transports enforce the SDK's cross-origin checks. Only the verified
+	// proxy path can use the public Host on a loopback listener.
+	proxyOpts := opts
+	proxyOpts.DisableLocalhostProtection = true
+	proxied := sdk.NewStreamableHTTPHandler(getServer, &proxyOpts)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -130,7 +140,11 @@ func NewHandler(backend Backend, restLimit int64) http.Handler {
 		}
 		r.Body.Close()
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		transport.ServeHTTP(w, r)
+		if trustedPublicHost != nil && trustedPublicHost(r) {
+			proxied.ServeHTTP(w, r)
+			return
+		}
+		direct.ServeHTTP(w, r)
 	})
 }
 

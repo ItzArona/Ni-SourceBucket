@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ni-sourcebucket/internal/cloudflare"
 	protocol "ni-sourcebucket/internal/mcp"
 )
 
@@ -22,7 +23,13 @@ func (s *Server) newMCPHandler() http.Handler {
 	if s.cfg != nil {
 		limit = s.cfg.MaxUploadBytes
 	}
-	return protocol.NewHandler(mcpBackend{server: s}, limit)
+	return protocol.NewHandlerWithProxy(mcpBackend{server: s}, limit, func(r *http.Request) bool {
+		// Trust comes from the ingress middleware, never X-Forwarded-Host.
+		// Compare the scheme and actual authority (including port) on every request.
+		id, ok := cloudflare.IdentityFromContext(r.Context())
+		return ok && id.TrustedProxy && s.cfg != nil && r.Host != "" &&
+			strings.EqualFold(id.Proto+"://"+r.Host, strings.TrimRight(s.cfg.Runtime().PublicURL, "/"))
+	})
 }
 
 // mcpRoute is deliberately separate from browser/session authentication. A
