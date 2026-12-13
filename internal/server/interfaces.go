@@ -80,9 +80,10 @@ type Repository interface {
 	RecordDownload(context.Context, string) error
 }
 
-// BlobStore matches the existing storage.Manager boundary exactly.
+// BlobStore separates internal replication reads from client-facing signed downloads.
 type BlobStore interface {
 	Put(context.Context, string, string, string, string, string, string) (domain.StoredObject, error)
 	Open(context.Context, domain.StoredObject) (io.ReadCloser, int64, error)
+	SignedURL(context.Context, domain.StoredObject) (string, error)
 	Delete(context.Context, domain.StoredObject) error
 }

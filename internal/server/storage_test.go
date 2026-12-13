@@ -20,11 +20,11 @@ import (
 )
 
 type replicaTestBlobs struct {
-	available            []string
-	data                 []byte
-	puts, opens, deletes []string
-	failPut, failOpen    map[string]bool
-	beforePut            func()
+	available                   []string
+	data                        []byte
+	puts, opens, deletes, signs []string
+	failPut, failOpen           map[string]bool
+	beforePut                   func()
 }
 
 func (b *replicaTestBlobs) AvailableBackends() []string { return b.available }
@@ -60,6 +60,19 @@ func (b *replicaTestBlobs) Open(_ context.Context, o domain.StoredObject) (io.Re
 		return nil, 0, errors.New("private authenticated download failed")
 	}
 	return io.NopCloser(bytes.NewReader(b.data)), int64(len(b.data)), nil
+}
+func (b *replicaTestBlobs) SignedURL(_ context.Context, o domain.StoredObject) (string, error) {
+	b.signs = append(b.signs, o.Backend)
+	if b.failOpen[o.Backend] {
+		return "", errors.New("private signed provider failure")
+	}
+	return replicaSignedURL(o.Backend), nil
+}
+func replicaSignedURL(backend string) string {
+	if backend == "github_release" {
+		return "https://release-assets.githubusercontent.com/file?signature=private"
+	}
+	return "https://bucket-123.cos.ap-guangzhou.myqcloud.com/file?signature=private"
 }
 func (b *replicaTestBlobs) Delete(_ context.Context, o domain.StoredObject) error {
 	for _, copy := range o.Objects() {
@@ -123,9 +136,22 @@ func TestRealUploadAutoSyncAndPriorityFallback(t *testing.T) {
 		for _, backend := range tc.failed {
 			blobs.failOpen[backend] = true
 		}
+		blobs.opens, blobs.signs = nil, nil
 		w = f.do("GET", "/api/v1/projects/"+p.ID+"/versions/"+v.ID+"/download", "", "", true)
-		if w.Code != 200 || w.Header().Get("X-Storage-Backend") != tc.want || !bytes.Equal(w.Body.Bytes(), blobs.data) || w.Header().Get("Location") != "" {
-			t.Fatal("priority/fallback/proxy failed", tc.priority, w.Code, w.Header())
+		if w.Header().Get("X-Storage-Backend") != tc.want {
+			t.Fatal("incorrect priority", tc.priority, w.Code, w.Header())
+		}
+		if tc.want == "local" {
+			if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), blobs.data) || w.Header().Get("Location") != "" {
+				t.Fatal("local copy not served", w.Code, w.Header())
+			}
+		} else if w.Code != 307 || w.Header().Get("Location") != replicaSignedURL(tc.want) || w.Body.Len() != 0 {
+			t.Fatal("cloud download not redirected", w.Code, w.Header())
+		}
+		for _, backend := range blobs.opens {
+			if backend != "local" {
+				t.Fatal("cloud object proxied", blobs.opens)
+			}
 		}
 	}
 }

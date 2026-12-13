@@ -205,6 +205,9 @@ func (b *trackingBlobs) Open(context.Context, domain.StoredObject) (io.ReadClose
 	b.open++
 	return io.NopCloser(strings.NewReader("blob")), 4, nil
 }
+func (b *trackingBlobs) SignedURL(context.Context, domain.StoredObject) (string, error) {
+	return "", ErrInvalid
+}
 func (b *trackingBlobs) Delete(ctx context.Context, _ domain.StoredObject) error {
 	if err := ctx.Err(); err != nil {
 		return err

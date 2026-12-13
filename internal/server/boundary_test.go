@@ -36,7 +36,7 @@ func TestBoundaryIdentityAndSingleAuthentication(t *testing.T) {
 	}
 	auth := &capturingAuth{}
 	repo := newMemoryRepo()
-	repo.versions["v1"] = domain.Version{ID: "v1", ProjectID: "p1", Size: 4, Filename: "file.jar"}
+	repo.versions["v1"] = domain.Version{ID: "v1", ProjectID: "p1", Size: 4, Filename: "file.jar", Storage: domain.StoredObject{Backend: "local"}}
 	s := boundary.Middleware(New(cfg, auth, WithRepository(repo), WithStorage(&trackingBlobs{})))
 	r := httptest.NewRequest("GET", "/api/v1/versions/v1/download", nil)
 	r.RemoteAddr = "127.0.0.1:1234"

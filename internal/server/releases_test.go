@@ -120,6 +120,9 @@ func (b *blockingReleaseBlobs) Put(ctx context.Context, backend, key, name, sour
 func (b *blockingReleaseBlobs) Open(context.Context, domain.StoredObject) (io.ReadCloser, int64, error) {
 	return nil, 0, fmt.Errorf("unused")
 }
+func (b *blockingReleaseBlobs) SignedURL(context.Context, domain.StoredObject) (string, error) {
+	return "", fmt.Errorf("unused signed download")
+}
 func (b *blockingReleaseBlobs) Delete(context.Context, domain.StoredObject) error { return nil }
 
 func TestConcurrentDuplicateReservationAcrossStoresBeforePut(t *testing.T) {

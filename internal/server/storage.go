@@ -67,6 +67,42 @@ func (s *Server) openVersion(ctx context.Context, v domain.Version) (io.ReadClos
 	return nil, 0, "", errors.New("no available storage copy")
 }
 
+// downloadTarget contains either a local reader or a provider-signed URL, never a cloud stream.
+type downloadTarget struct {
+	backend string
+	url     string
+	reader  io.ReadCloser
+	size    int64
+}
+
+func (s *Server) resolveVersionDownload(ctx context.Context, v domain.Version) (downloadTarget, error) {
+	priority := "local"
+	if s.cfg != nil {
+		priority = s.cfg.Runtime().DownloadPriority
+	}
+	for _, object := range storage.OrderedObjects(v.Storage, priority) {
+		if err := ctx.Err(); err != nil {
+			return downloadTarget{}, err
+		}
+		switch object.Backend {
+		case "local":
+			reader, size, err := s.blobs.Open(ctx, object)
+			if err == nil && reader != nil && size == v.Size && size >= 0 {
+				return downloadTarget{backend: "local", reader: reader, size: size}, nil
+			}
+			if reader != nil {
+				reader.Close()
+			}
+		case "github_release", "cnb_release":
+			location, err := s.blobs.SignedURL(ctx, object)
+			if err == nil && storage.ValidSignedURL(object.Backend, location) {
+				return downloadTarget{backend: object.Backend, url: location}, nil
+			}
+		}
+	}
+	return downloadTarget{}, errors.New("no available download source")
+}
+
 func (s *Server) autoSyncUpload(ctx context.Context, object domain.StoredObject, filename, source, projectID, version string) (domain.StoredObject, []string) {
 	policy := "off"
 	if s.cfg != nil {

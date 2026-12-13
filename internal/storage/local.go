@@ -177,6 +177,17 @@ func (r *localReadCloser) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func (r *localReadCloser) Seek(offset int64, whence int) (int64, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	position, err := r.file.Seek(offset, whence)
+	if err != nil {
+		return 0, errors.New("cannot seek local object")
+	}
+	return position, nil
+}
+
 func (r *localReadCloser) Close() error {
 	if err := r.file.Close(); err != nil {
 		return errors.New("cannot close local object")

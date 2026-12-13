@@ -8,7 +8,7 @@ import (
 
 func TestNestedVersionRejectsCrossProjectBinding(t *testing.T) {
 	repo := newMemoryRepo()
-	repo.versions["v1"] = domain.Version{ID: "v1", ProjectID: "private", Filename: "private.jar", Size: 4}
+	repo.versions["v1"] = domain.Version{ID: "v1", ProjectID: "private", Filename: "private.jar", Size: 4, Storage: domain.StoredObject{Backend: "local"}}
 	blobs := &trackingBlobs{}
 	s := New(&config.Config{PublicURL: "https://bucket.example"}, &fakeAuth{}, WithRepository(repo), WithStorage(blobs))
 	for _, tc := range []struct{ method, path string }{

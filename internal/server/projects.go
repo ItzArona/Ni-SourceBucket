@@ -790,21 +790,35 @@ func (d *downloadRecorder) Write(p []byte) (int, error) {
 }
 
 func (s *Server) streamVersion(w http.ResponseWriter, r *http.Request, version domain.Version, count bool) {
+	w.Header().Set("Cache-Control", "private, no-store, no-transform")
+	w.Header().Set("CDN-Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	if s.blobs == nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
 	}
-	reader, size, backend, err := s.openVersion(r.Context(), version)
+	target, err := s.resolveVersionDownload(r.Context(), version)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "storage download failed")
 		return
 	}
+	w.Header().Set("X-Storage-Backend", target.backend)
+	if target.url != "" {
+		// Count URL issuance: Bucket cannot observe a completed transfer from the provider CDN.
+		if count {
+			if err := s.repo.RecordDownload(r.Context(), version.ID); err != nil {
+				respondError(w, err)
+				return
+			}
+		}
+		w.Header().Set("Location", target.url)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
+	reader, size := target.reader, target.size
 	defer reader.Close()
-	w.Header().Set("X-Storage-Backend", backend)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": version.Filename}))
-	w.Header().Set("Cache-Control", "private, no-transform")
-	w.Header().Set("CDN-Cache-Control", "no-store")
 	if version.SHA1 != "" {
 		w.Header().Set("ETag", `"sha1:`+version.SHA1+`"`)
 	}
