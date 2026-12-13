@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: "0"
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Install locked dependencies
+        run: |
+          npm install --global pnpm@12.26.0
+          pnpm install --frozen-lockfile
+          go mod download
+          go mod verify
+      - name: Test dashboard and build embedded application
+        run: |
+          pnpm run typecheck
+          pnpm run test:web
+          pnpm run build
+          pnpm run check:dist
+      - name: Check Go packages
+        run: |
+          go vet -mod=readonly ./...
+          go test -mod=readonly -count=1 ./...
+      - name: Exercise the embedded app in Chrome
+        run: |
+          python3 -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install playwright==1.58.0
+          "$RUNNER_TEMP/smoke/bin/python" -B scripts/smoke/e2e.py --exe bin/ni-sourcebucket-linux-amd64 --browser-channel chrome
+          git diff --exit-code
