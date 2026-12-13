@@ -30,6 +30,68 @@ Ni-SourceBucket 面向单管理员的个人部署。先在本机完成初始化�
 
 修改公共 URL 前先确认实际入口可达，否则原来的浏览器 Origin 可能无法继续执行写请求。修改可信代理前先确认真实源站 peer，不要为修复访问问题扩大成信任所有地址。
 
+## Docker / Compose 部署
+
+需要 Docker Engine / Docker Desktop（Linux 容器模式）、BuildKit 和 Compose v2+。在源码根目录构建；镜像多阶段编译 React 及 Go，运行阶段不含 Node.js / Go 编译器。基础镜像的标签按系列更新，严格可复现的生产流水线可自行锁定 digest 并安排安全更新。
+
+### Compose
+
+无配置文件也可本机开始：
+
+```sh
+docker compose up -d --build
+docker compose logs sourcebucket
+```
+
+访问 <http://127.0.0.1:8480>，使用首次日志中的初始化 Token 完成引导。日志含一次性秘密，禁止公开分享。健康检查为容器内 `/healthz`，通过 `docker compose ps` 查看；健康状态不是上游云端凭据或代理可用性的证明。
+
+需要自定义时，创建受保护的 `.env`（已有文件直接编辑，不覆盖密钥），可从 `.env.example` 开始。Compose 将配置显式映射到容器环境，固定容器监听 `0.0.0.0:8480`、数据路径 `/data`；宿主仍仅发布回环地址。不要把二进制部署用的 `NSB_HOST=127.0.0.1`、`NSB_DATA_DIR=./data` 等原样应用为容器路径。
+
+- `NSB_PUBLIC_URL`：浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8480`。对外部署改成 HTTPS 地址，已有运行时值仍以数据库为准。
+- `NSB_PUBLISHED_PORT`：宿主发布端口，默认 `8480`；更改时同时设置匹配的公共地址。
+- `NSB_BIND_ADDRESS`：宿主绑定地址，默认 `127.0.0.1`。仅在已配置防火墙和访问边界时变更，初始化完成前不要开放公网。
+- GitHub / CNB 凭据可以在管理台保存，无需放进 Compose 文件。若通过 `.env` 初始导入，也属于明文秘密；不得运行会打印秘密的 `docker compose config` 并分享输出，校验只用 `docker compose config --quiet`。
+- GitHub App PEM 是运行时文件，不会构建进镜像。可在管理台提交 PEM，或用本地 Compose override 只读挂载为 `/run/secrets/github-app.pem` 并将 `NSB_GITHUB_APP_PRIVATE_KEY_PATH` 设为该**容器路径**；UID/GID `10001:10001` 必须能读取该挂载。
+
+镜像及 Compose 以 UID/GID `10001:10001` 运行，Compose 额外启用只读根文件系统、`/tmp` tmpfs、移除 Linux capabilities、`no-new-privileges`。唯一持久化挂载 `sourcebucket_data:/data` 包含 SQLite（含 WAL/SHM）、blobs 和 `.vault_keys`。新命名卷自动继承镜像 `/data` 所有权；若改成宿主 bind mount，需事先安全设置目录为 UID/GID 10001 所有且可写，不要以 root 运行应用或把权限改为 777。
+
+Compose 默认不传递主机代理变量，Docker 构建过程需要访问镜像仓库、npm 及 Go 模块服务；运行容器需能访问配置的 GitHub / CNB HTTPS API 和资产端点。外部代理须转发 `/api/v1`、`/v1`、`/v2`、`/mcp` 及认证头，不得缓存签名跳转。容器内所见的代理 peer 往往是 Docker bridge 地址，`NSB_TRUSTED_PROXIES` 应填写实际且最小的 CIDR，不要盲目添加所有网段；同机代理可访问宿主发布的回环端口。
+
+### 单独 Docker
+
+下例无需 Compose，使用同一 Dockerfile。`docker run` 的环境覆盖镜像默认值；容器不读取宿主项目中的 `.env`，也不要把该文件 COPY 进镜像。这里不直接使用二进制部署的 `--env-file .env`，避免其中的 loopback 监听和相对数据路径覆盖容器设置。
+
+```sh
+docker build -t ni-sourcebucket:local .
+docker volume create ni-sourcebucket-data
+docker run -d --name ni-sourcebucket --init --restart unless-stopped \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --cap-drop ALL --security-opt no-new-privileges=true --pids-limit 100 \
+  --stop-timeout 30 \
+  -p 127.0.0.1:8480:8480 \
+  -e NSB_PUBLIC_URL=http://127.0.0.1:8480 \
+  -v ni-sourcebucket-data:/data ni-sourcebucket:local
+docker logs ni-sourcebucket
+```
+
+PowerShell 5.x 使用单行命令或反引号续行，不使用 Bash 的 `\`。需要部署多个 CPU 架构时可用 `docker buildx build --platform linux/amd64,linux/arm64 --push -t <自己的镜像仓库>:<版本> .`；镜像构建支持 Go 交叉编译，多架构的实际运行仍需分别验证。
+
+### 升级与备份
+
+先停止应用并备份完整数据卷、密钥、配置及云端对象，再执行：
+
+```sh
+docker compose build --pull
+docker compose up -d --force-recreate
+docker compose ps
+```
+
+不要并行运行多个实例写同一 SQLite 数据卷。`docker compose down` 默认保留命名卷；**不要运行 `docker compose down -v`、删除数据卷或在升级时更改 Compose project name**，否则可能删除或换到另一份数据库与 vault。设置保存至数据库后，改 `.env` 或重建镜像不会强行覆盖运行时配置和凭据。
+
+停止容器后对完整卷做一致快照，不能只备份数据库文件而漏掉 `.vault_keys` 或未合并的 WAL；恢复时保持同一密钥和完整数据目录。不要在备份日志中输出密钥。改用 bind mount 时保留 UID/GID 与私有权限。容器镜像不含运行时数据，备份镜像不是备份工坊。
+
+维护者可在已构建镜像后执行 `python -B scripts/smoke/docker.py`，它会使用随机 Compose project、随机 loopback 端口和独立数据卷，验证健康、非 root、登录上传、本地 Range 下载和重建后持久化，并且只清理自己创建的测试容器和卷。不会启动用户的默认部署或读取项目 `.env`。
+
 ## 首次初始化
 
 ### 浏览器引导

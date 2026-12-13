@@ -251,7 +251,7 @@ try {
         $target = $response.Headers.Location
         $trusted = $target.IsAbsoluteUri -and $target.Scheme -eq 'https' -and $target.UserInfo -eq '' -and $target.IsDefaultPort -and $target.Query -ne '' -and $target.Fragment -eq ''
         $assetHost = $target.DnsSafeHost
-        $trusted = $trusted -and ($assetHost -eq 'release-assets.githubusercontent.com' -or $assetHost -eq 'objects.githubusercontent.com' -or ($assetHost -match '\.cnb\.cool$' -and $assetHost -ne 'api.cnb.cool') -or $assetHost -match '^[a-z0-9-]+\.cos\.[a-z0-9-]+\.myqcloud\.com$')
+        $trusted = $trusted -and ($assetHost -in @('release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com', 'github-production-release-asset-2e65be.s3.amazonaws.com') -or ($assetHost -match '\.cnb\.cool$' -and $assetHost -ne 'api.cnb.cool') -or $assetHost -match '^[a-z0-9-]+\.cos\.[a-z0-9-]+\.myqcloud\.com$')
         if (-not $trusted) { throw 'Untrusted signed download target' }
         $response.Dispose()
         $response = $null

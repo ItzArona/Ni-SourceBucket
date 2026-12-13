@@ -22,6 +22,17 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 
 ## 快速开始
 
+### Docker / Compose
+
+安装 Docker Engine / Docker Desktop（Linux 容器）及 Compose v2+ 后，在源码根目录运行：
+
+```sh
+docker compose up -d --build
+docker compose logs sourcebucket
+```
+
+默认只发布 `127.0.0.1:8480`。在本机浏览器打开该地址，使用首次启动日志中的初始化 Token 完成设置。数据库、本地文件及自动生成的密钥共同保存在命名卷中，容器以非 root 用户运行。不要删除数据卷；更换公网地址或端口、单独 Docker 部署、备份与升级步骤见 [Docker 部署](docs/deployment.md#docker--compose-部署)。
+
 ### 1. 获取源码并构建
 
 需要 **Go 1.24+**、**pnpm 10+**，以及符合 [前端 engines](web/package.json) 的 Node.js：22.x 的 22.12+、24.x 或 26+。正式构建使用 `CGO_ENABLED=0`，无需 C 编译器。

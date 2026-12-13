@@ -1,0 +1,60 @@
+name: ni-sourcebucket
+
+services:
+  sourcebucket:
+    image: ni-sourcebucket:local
+    build:
+      context: .
+      target: runtime
+    init: true
+    restart: unless-stopped
+    environment:
+      NSB_HOST: 0.0.0.0
+      NSB_PORT: "8480"
+      NSB_DATA_DIR: /data
+      NSB_DB_PATH: /data/sourcebucket.db
+      NSB_STORAGE_DIR: /data/blobs
+      NSB_PUBLIC_URL: ${NSB_PUBLIC_URL:-http://127.0.0.1:8480}
+      NSB_MAX_UPLOAD_MB: ${NSB_MAX_UPLOAD_MB:-512}
+      NSB_MASTER_KEY: ${NSB_MASTER_KEY:-}
+      NSB_SIGNING_SECRET: ${NSB_SIGNING_SECRET:-}
+      NSB_SETUP_TOKEN: ${NSB_SETUP_TOKEN:-}
+      NSB_INIT_ADMIN_USER: ${NSB_INIT_ADMIN_USER:-}
+      NSB_INIT_ADMIN_PASS: ${NSB_INIT_ADMIN_PASS:-}
+      NSB_RESET_ADMIN_USER: ${NSB_RESET_ADMIN_USER:-}
+      NSB_RESET_ADMIN_PASS: ${NSB_RESET_ADMIN_PASS:-}
+      NSB_DEFAULT_STORAGE: ${NSB_DEFAULT_STORAGE:-local}
+      NSB_DOWNLOAD_PRIORITY: ${NSB_DOWNLOAD_PRIORITY:-local}
+      NSB_AUTO_SYNC: ${NSB_AUTO_SYNC:-off}
+      NSB_GITHUB_AUTH_MODE: ${NSB_GITHUB_AUTH_MODE:-none}
+      NSB_GITHUB_TOKEN: ${NSB_GITHUB_TOKEN:-}
+      NSB_GITHUB_REPO: ${NSB_GITHUB_REPO:-}
+      NSB_GITHUB_BRANCH: ${NSB_GITHUB_BRANCH:-main}
+      NSB_GITHUB_APP_ID: ${NSB_GITHUB_APP_ID:-}
+      NSB_GITHUB_INSTALLATION_ID: ${NSB_GITHUB_INSTALLATION_ID:-}
+      NSB_GITHUB_APP_PRIVATE_KEY_PATH: ${NSB_GITHUB_APP_PRIVATE_KEY_PATH:-}
+      NSB_CNB_AUTH_MODE: ${NSB_CNB_AUTH_MODE:-none}
+      NSB_CNB_TOKEN: ${NSB_CNB_TOKEN:-}
+      NSB_CNB_REPO: ${NSB_CNB_REPO:-}
+      NSB_CNB_BRANCH: ${NSB_CNB_BRANCH:-main}
+      NSB_TRUSTED_PROXIES: ${NSB_TRUSTED_PROXIES:-}
+      NSB_CF_REQUIRE_TUNNEL: ${NSB_CF_REQUIRE_TUNNEL:-false}
+      NSB_CF_ACCESS_TEAM_DOMAIN: ${NSB_CF_ACCESS_TEAM_DOMAIN:-}
+      NSB_CF_ACCESS_AUDIENCE: ${NSB_CF_ACCESS_AUDIENCE:-}
+      NSB_CF_ACCESS_REQUIRE_EMAIL: ${NSB_CF_ACCESS_REQUIRE_EMAIL:-false}
+    ports:
+      - "${NSB_BIND_ADDRESS:-127.0.0.1}:${NSB_PUBLISHED_PORT:-8480}:8480"
+    volumes:
+      - sourcebucket_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    stop_grace_period: 30s
+
+volumes:
+  sourcebucket_data:
