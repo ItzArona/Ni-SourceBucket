@@ -15,20 +15,18 @@ TypeScript / React 前端与 Go 服务一起编译为单个可执行文件，使
 - **多种存储后端**：本地磁盘、GitHub Releases、CNB Releases；GitHub 支持 PAT / App，CNB 仅支持 Personal Token。可按来源优先下载，手动或自动同步副本。
 - **管理员资料与恢复**：昵称和登录用户名分开显示，支持头像和项目图标；首次启动可浏览器引导或 `.env` 无界面初始化，忘记凭据时可通过受保护启动配置应急恢复。
 - **MCP 发布**：默认关闭的标准 MCP Streamable HTTP 服务；在工坊设置中开启后，每次请求都须提供有效 `Apikey`，复用 API Token 的权限限制，详见 [MCP 文档](docs/mcp.md)。
-- **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理，可选启用可信入口与 Cloudflare Access JWT 校验。不包含 Cloudflared 安装或隧道进程管理。
+- **反向代理适配**：可部署在自行配置的 HTTPS 反向代理或外部隧道之后；仅信任显式配置的代理，可选启用可信入口与 Cloudflare Access JWT 校验。
 - **自包含部署**：内嵌响应式 React 管理台和纯 Go SQLite 驱动，运行不需要 Node.js、外置前端服务或 C 工具链。
 
-当前面向单管理员的个人部署，保留自有 `/api/v1` 管理 API，并提供沿用官方 `/v1`、`/v2` 路径的 [CurseForge 只读兼容 API](docs/API.md)，用于访问本实例授权的 Minecraft 项目；不是上游代理，不提供完整 CurseForge 平台功能、Modrinth 兼容 API 或多人协作，也不隶属于 Mojang、Microsoft、Modrinth 或 CurseForge。
+设计面向单管理员的个人文件托管部署，自有 `/api/v1` 管理 API，并提供沿用官方 `/v1`、`/v2` 路径的 [CurseForge 只读兼容 API](docs/API.md)，用于访问本实例授权的 Minecraft 项目；它只能访问管理员上传的项目文件，不能用于代理 CurseForge 请求，也不兼容Modrinth API。
 
 ## 快速开始
 
 ### 下载可执行文件
 
-从 [Releases](https://github.com/ItzArona/Ni-SourceBucket/releases/latest) 下载适合系统的压缩包和同一版本的 `SHA256SUM.txt`。Windows x64 选 `windows-amd64.zip`，Linux x64 选 `linux-amd64.tar.gz`，Apple Silicon Mac 选 `darwin-arm64.tar.gz`（按文件名后缀识别）。
+从 [Releases](https://github.com/ItzArona/Ni-SourceBucket/releases/latest) 下载适合系统的压缩包。
 
-解压前用 PowerShell 的 `Get-FileHash -Algorithm SHA256`、Linux 的 `sha256sum` 或 macOS 的 `shasum -a 256` 计算**压缩包**的摘要，与清单中同名文件一行对照。不一致时不要运行。
-
-将唯一的可执行文件解压到私有可写目录，在该目录的终端中运行 `./ni-sourcebucket`（Windows：`.\ni-sourcebucket.exe`）。打开 <http://127.0.0.1:8480>，使用控制台的初始化 Token 创建管理员。无需另装 Go、Node.js 或数据库。
+将可执行文件解压到私有可写目录，在该目录的终端中运行 `./ni-sourcebucket`（Windows：`.\ni-sourcebucket.exe`）。打开 <http://127.0.0.1:8480>，使用控制台的初始化 Token 创建管理员。无需另装 Go、Node.js 或数据库。
 
 ### Docker / Compose
 
@@ -139,4 +137,4 @@ GitHub 凭据用于存储访问，不用于本应用登录；App 模式配置 Ap
 
 ## 许可
 
-项目源码采用 [MIT License](LICENSE)，Copyright (c) 2026 ItzArona。第三方依赖保留各自许可；托管文件的版权与分发许可由其权利人决定，上传者应确认自己有权存储和分发。
+项目源码采用 [MIT License](LICENSE)，Copyright (c) 2026 ItzArona。第三方依赖保留各自许可；托管文件的版权与分发许可由其权利人决定，托管者的使用行为责任由托管者自行承担。
