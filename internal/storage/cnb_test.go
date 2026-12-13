@@ -14,14 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/format/pktline"
-	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
-	"github.com/go-git/go-git/v5/plumbing/transport"
-	gitserver "github.com/go-git/go-git/v5/plumbing/transport/server"
-	"github.com/go-git/go-git/v5/storage/memory"
-
 	"ni-sourcebucket/internal/domain"
 )
 
@@ -64,7 +56,7 @@ func TestCNBConfigPrivateRepositoryAndAvailability(t *testing.T) {
 		if err := m.SetCNB(c); err != nil {
 			t.Fatal(err)
 		}
-		if !m.BackendAvailable("cnb_repo") || !m.BackendAvailable("cnb_release") || m.BackendAvailable("github_release") {
+		if !m.BackendAvailable("cnb_release") || m.BackendAvailable("github_release") {
 			t.Fatal("incorrect availability")
 		}
 		_, err := m.ValidateCNB(context.Background(), c)
@@ -84,7 +76,7 @@ func TestCNBConfigPrivateRepositoryAndAvailability(t *testing.T) {
 				t.Fatal("invalid configuration changed saved credentials")
 			}
 		}
-		if err := m.SetCNB(domain.CNBConfig{AuthMode: "none"}); err != nil || m.BackendAvailable("cnb_repo") || m.CNB().Token != "" {
+		if err := m.SetCNB(domain.CNBConfig{AuthMode: "none"}); err != nil || m.BackendAvailable("cnb_release") || m.CNB().Token != "" {
 			t.Fatal("disconnect retained CNB")
 		}
 	}
@@ -209,121 +201,5 @@ func TestCNBRejectsUntrustedAssetURLsAndRedactsFailures(t *testing.T) {
 	o := domain.StoredObject{Backend: "cnb_release", Key: cnbTestKey, Repo: cnbTestConfig().Repo, Path: "a.jar", ReleaseRef: "release-1", AssetRef: "asset-1", Tag: "nsb-project-" + cnbTestKey, Size: 1}
 	if _, _, err := m.Open(context.Background(), o); err == nil || strings.Contains(err.Error(), cnbTestToken) || calls != 1 {
 		t.Fatal("unsafe redirect followed or leaked", err, calls)
-	}
-}
-
-func TestCNBRepoPushCreatesOnlyIsolatedImmutableBranch(t *testing.T) {
-	ctx := context.Background()
-	data := []byte("private repo artifact")
-	remote := memory.NewStorage()
-	endpoint, err := transport.NewEndpoint("https://cnb.cool/org/group/private.git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := gitserver.NewServer(gitserver.MapLoader{endpoint.String(): remote})
-	session, err := server.NewReceivePackSession(endpoint, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
-	m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Host == "api.cnb.cool" {
-			if r.Header.Get("Authorization") != "Bearer "+cnbTestToken {
-				t.Fatal("missing CNB API PAT")
-			}
-			if r.URL.Path == "/org/group/private" {
-				writeJSON(t, w, 200, cnbRepoJSON())
-				return
-			}
-			if strings.Contains(r.URL.Path, "/-/git/contents/") {
-				if r.Header.Get("Accept") != "application/vnd.cnb.raw+json" {
-					t.Fatal("not requesting raw content")
-				}
-				ref, err := remote.Reference(plumbing.NewBranchReferenceName("nsb/" + cnbTestKey))
-				if err != nil || r.URL.Query().Get("ref") != ref.Hash().String() {
-					t.Fatal("download not pinned to immutable commit", err)
-				}
-				w.Header().Set("Content-Length", fmt.Sprint(len(data)))
-				_, _ = w.Write(data)
-				return
-			}
-		} else if r.URL.Host == "cnb.cool" {
-			username, password, ok := r.BasicAuth()
-			if !ok || username == "" || password != cnbTestToken || strings.Contains(r.URL.String(), cnbTestToken) {
-				t.Fatal("unsafe Git PAT authentication")
-			}
-			if r.Method == "GET" && r.URL.Path == "/org/group/private.git/info/refs" {
-				w.Header().Set("Content-Type", "application/x-git-receive-pack-advertisement")
-				e := pktline.NewEncoder(w)
-				if err := e.EncodeString("# service=git-receive-pack\n"); err != nil {
-					t.Fatal(err)
-				}
-				if err := e.Flush(); err != nil {
-					t.Fatal(err)
-				}
-				refs, err := session.AdvertisedReferencesContext(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := refs.Encode(w); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			if r.Method == "POST" && r.URL.Path == "/org/group/private.git/git-receive-pack" {
-				request := packp.NewReferenceUpdateRequest()
-				if err := request.Decode(r.Body); err != nil {
-					t.Fatal(err)
-				}
-				report, err := session.ReceivePack(ctx, request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
-				if err := report.Encode(w); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-		}
-		t.Fatalf("unexpected Git request %s %s", r.Method, r.URL)
-	})
-	if err := m.SetCNB(cnbTestConfig()); err != nil {
-		t.Fatal(err)
-	}
-	source := cnbSource(t, data)
-	o, err := m.Put(ctx, "cnb_repo", cnbTestKey, "artifact.jar", source, "project", "1.0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validateObject(o); err != nil {
-		t.Fatal(err)
-	}
-	commit, err := object.GetCommit(remote, plumbing.NewHash(o.SHA))
-	if err != nil || len(commit.ParentHashes) != 0 {
-		t.Fatal("not an isolated orphan commit", err)
-	}
-	file, err := commit.File("artifact.jar")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contents, err := file.Contents()
-	if err != nil || contents != string(data) {
-		t.Fatal("pushed pack changed artifact", err)
-	}
-	if _, err := remote.Reference(plumbing.NewBranchReferenceName("main")); err == nil {
-		t.Fatal("push modified main")
-	}
-	if _, err := m.Put(ctx, "cnb_repo", cnbTestKey, "artifact.jar", source, "project", "1.0"); err == nil {
-		t.Fatal("push overwrote an existing object")
-	}
-	reader, size, err := m.Open(ctx, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	got, err := io.ReadAll(reader)
-	if err != nil || !bytes.Equal(got, data) || size != int64(len(data)) {
-		t.Fatal("immutable repo download failed", err)
 	}
 }

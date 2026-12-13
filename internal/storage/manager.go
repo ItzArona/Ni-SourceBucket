@@ -19,18 +19,13 @@ import (
 	"ni-sourcebucket/internal/domain"
 )
 
-const (
-	contentsLimit  = int64(10 * 1024 * 1024)
-	gistLimit      = int64(512 * 1024)
-	requestTimeout = 2 * time.Minute
-)
+const requestTimeout = 2 * time.Minute
 
 // Manager owns credentials and the local storage boundary. Network endpoints are
 // deliberately unexported: configuration must not turn this proxy into an SSRF API.
 type Manager struct {
-	root      string
-	rootErr   error
-	masterKey []byte
+	root    string
+	rootErr error
 
 	mu         sync.RWMutex
 	config     domain.GitHubConfig
@@ -45,16 +40,13 @@ type Manager struct {
 	baseURL       string
 	uploadBaseURL string
 	cnbBaseURL    string
-	cnbGitURL     string
 }
 
-func New(root string, masterKey []byte) *Manager {
+func New(root string, _ []byte) *Manager {
 	m := &Manager{
-		masterKey:     append([]byte(nil), masterKey...),
 		config:        domain.GitHubConfig{AuthMode: "none"},
 		cnbConfig:     domain.CNBConfig{AuthMode: "none"},
 		cnbBaseURL:    "https://api.cnb.cool",
-		cnbGitURL:     "https://cnb.cool",
 		tokens:        make(map[string]cachedAppToken),
 		baseURL:       "https://api.github.com",
 		uploadBaseURL: "https://uploads.github.com",
@@ -124,7 +116,7 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if err := checkContext(ctx); err != nil {
 		return domain.StoredObject{}, err
 	}
-	if backend != "local" && backend != "github_release" && backend != "github_contents" && backend != "github_gist" && backend != "cnb_repo" && backend != "cnb_release" {
+	if backend != "local" && backend != "github_release" && backend != "cnb_release" {
 		return domain.StoredObject{}, errors.New("unsupported storage backend")
 	}
 	if key == "" {
@@ -140,7 +132,7 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if !validFilename(filename) {
 		return domain.StoredObject{}, errors.New("invalid storage filename")
 	}
-	if (backend == "github_release" || backend == "github_contents" || backend == "cnb_repo" || backend == "cnb_release") && !validProjectID(projectID) {
+	if backend != "local" && !validProjectID(projectID) {
 		return domain.StoredObject{}, errors.New("invalid storage project ID")
 	}
 	if !utf8.ValidString(version) || len(version) > 200 || hasControl(version) {
@@ -154,16 +146,10 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if backend == "local" {
 		return m.putLocal(ctx, key, f, size)
 	}
-	if backend == "cnb_repo" || backend == "cnb_release" {
-		return m.putCNB(ctx, backend, key, filename, projectID, version, f, size)
+	if backend == "cnb_release" {
+		return m.putCNB(ctx, key, filename, projectID, version, f, size)
 	}
 	s := m.githubSettings()
-	if backend == "github_gist" {
-		return m.putGist(ctx, s, key, f, size)
-	}
-	if backend == "github_contents" && size > contentsLimit {
-		return domain.StoredObject{}, errors.New("GitHub Contents objects must not exceed 10 MiB; use Releases instead")
-	}
 	info, token, err := m.validateRepository(ctx, s)
 	if err != nil {
 		return domain.StoredObject{}, err
@@ -175,12 +161,11 @@ func (m *Manager) Put(ctx context.Context, backend, key, filename, sourcePath, p
 	if branch == "" {
 		return domain.StoredObject{}, errors.New("GitHub repository is empty; initialize a branch before storing objects")
 	}
-	if backend == "github_release" {
-		return m.putRelease(ctx, s, token, info.FullName, branch, key, filename, projectID, version, f, size)
-	}
-	return m.putContents(ctx, token, info.FullName, branch, key, filename, projectID, f, size)
+	return m.putRelease(ctx, s, token, info.FullName, branch, key, filename, projectID, version, f, size)
 }
 
+// Open reads local files or cloud bytes for explicit synchronization only.
+// Client cloud downloads must use SignedURL instead.
 func (m *Manager) Open(ctx context.Context, o domain.StoredObject) (io.ReadCloser, int64, error) {
 	if err := checkContext(ctx); err != nil {
 		return nil, 0, err
@@ -191,22 +176,16 @@ func (m *Manager) Open(ctx context.Context, o domain.StoredObject) (io.ReadClose
 	if o.Backend == "local" {
 		return m.openLocal(ctx, o)
 	}
-	if o.Backend == "cnb_repo" || o.Backend == "cnb_release" {
+	if o.Backend == "cnb_release" {
 		return m.openCNB(ctx, o)
 	}
 	s := m.githubSettings()
-	if o.Backend == "github_gist" {
-		return m.openGist(ctx, s, o)
-	}
 	s.config.Repo = o.Repo
 	token, err := m.repositoryToken(ctx, s)
 	if err != nil {
 		return nil, 0, err
 	}
-	if o.Backend == "github_release" {
-		return m.openRelease(ctx, token, o)
-	}
-	return m.openContents(ctx, token, o)
+	return m.openRelease(ctx, token, o)
 }
 
 func (m *Manager) Delete(ctx context.Context, o domain.StoredObject) error {
@@ -227,22 +206,16 @@ func (m *Manager) deleteObject(ctx context.Context, o domain.StoredObject) error
 	if o.Backend == "local" {
 		return m.deleteLocal(ctx, o)
 	}
-	if o.Backend == "cnb_repo" || o.Backend == "cnb_release" {
+	if o.Backend == "cnb_release" {
 		return m.deleteCNB(ctx, o)
 	}
 	s := m.githubSettings()
-	if o.Backend == "github_gist" {
-		return m.deleteGist(ctx, s, o)
-	}
 	s.config.Repo = o.Repo
 	token, err := m.repositoryToken(ctx, s)
 	if err != nil {
 		return err
 	}
-	if o.Backend == "github_release" {
-		return m.deleteReleaseAsset(ctx, token, o)
-	}
-	return m.deleteContents(ctx, token, o)
+	return m.deleteReleaseAsset(ctx, token, o)
 }
 
 func validateObject(o domain.StoredObject) error {
@@ -251,23 +224,14 @@ func validateObject(o domain.StoredObject) error {
 	}
 	switch o.Backend {
 	case "local":
-		if (o.Path != "" && o.Path != o.Key) || o.Encrypted {
+		if o.Path != "" && o.Path != o.Key {
 			return errors.New("invalid local object path")
 		}
 	case "github_release":
-		if !validRepo(o.Repo) || o.AssetID <= 0 || o.ReleaseID < 0 || o.Encrypted || (o.Path != "" && !validFilename(o.Path)) {
+		if !validRepo(o.Repo) || o.AssetID <= 0 || o.ReleaseID < 0 || o.Path != "" && !validFilename(o.Path) {
 			return errors.New("invalid release object")
 		}
-	case "github_contents":
-		parts := strings.Split(o.Path, "/")
-		if !validRepo(o.Repo) || !validBranch(o.Branch) || len(parts) != 4 || parts[0] != "nsb" || !validProjectID(parts[1]) || parts[2] != o.Key || !validFilename(parts[3]) || !validSHA(o.SHA) || o.Encrypted || o.Size > contentsLimit {
-			return errors.New("invalid Contents object")
-		}
-	case "github_gist":
-		if !validGistID(o.GistID) || o.Path != gistFilename(o.Key) || !o.Encrypted || o.Size > gistLimit {
-			return errors.New("invalid encrypted Gist object")
-		}
-	case "cnb_repo", "cnb_release":
+	case "cnb_release":
 		return validateCNBObject(o)
 	default:
 		return errors.New("unsupported storage backend")
@@ -309,23 +273,6 @@ func (r contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
-}
-
-func readSource(ctx context.Context, r io.Reader, size, limit int64) ([]byte, error) {
-	if size > limit {
-		return nil, errors.New("storage source exceeds the backend size limit")
-	}
-	b, err := io.ReadAll(io.LimitReader(contextReader{ctx: ctx, r: r}, limit+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("cannot read storage source")
-	}
-	if int64(len(b)) != size || int64(len(b)) > limit {
-		return nil, errors.New("storage source changed or exceeds the backend size limit")
-	}
-	return b, nil
 }
 
 func newUUID() (string, error) {

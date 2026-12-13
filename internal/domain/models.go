@@ -67,9 +67,6 @@ type StoredObject struct {
 	AssetRef   string         `json:"asset_ref,omitempty"`
 	ReleaseRef string         `json:"release_ref,omitempty"`
 	Tag        string         `json:"tag,omitempty"`
-	GistID     string         `json:"gist_id,omitempty"`
-	SHA        string         `json:"sha,omitempty"`
-	Encrypted  bool           `json:"encrypted"`
 	Size       int64          `json:"size"`
 	Replicas   []StoredObject `json:"replicas,omitempty"`
 }

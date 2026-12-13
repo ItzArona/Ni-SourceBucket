@@ -88,14 +88,14 @@ func replicaVersionResponse(t *testing.T, w *httptest.ResponseRecorder, code int
 func TestRealUploadAutoSyncAndPriorityFallback(t *testing.T) {
 	f := newRealFixture(t)
 	p := f.project(t, "replicas")
-	blobs := &replicaTestBlobs{available: []string{"local", "github_release", "cnb_repo", "cnb_release"}, failOpen: map[string]bool{}, failPut: map[string]bool{"github_release": true}}
+	blobs := &replicaTestBlobs{available: []string{"local", "github_release", "cnb_release"}, failOpen: map[string]bool{}, failPut: map[string]bool{"github_release": true}}
 	f.server.blobs = blobs
 	runtime := f.cfg.Runtime()
-	runtime.DefaultStorage, runtime.AutoSync, runtime.DownloadPriority = "cnb_repo", "all", "cnb"
+	runtime.DefaultStorage, runtime.AutoSync, runtime.DownloadPriority = "cnb_release", "all", "cnb"
 	f.cfg.ApplyRuntime(runtime)
 	w := runReleaseRequest(f.server, releaseUploadRequest(t, f, p.ID, "mod.jar", map[string]string{"version_number": "1.0"}))
 	v := replicaVersionResponse(t, w, 201)
-	if !reflect.DeepEqual(blobs.puts, []string{"cnb_repo", "local", "github_release"}) || !reflect.DeepEqual(v.StorageBackends, []string{"cnb_repo", "local"}) || !reflect.DeepEqual(v.SyncFailures, []string{"github_release"}) {
+	if !reflect.DeepEqual(blobs.puts, []string{"cnb_release", "local", "github_release"}) || !reflect.DeepEqual(v.StorageBackends, []string{"cnb_release", "local"}) || !reflect.DeepEqual(v.SyncFailures, []string{"github_release"}) {
 		t.Fatal("auto sync duplicated primary or lost partial success", blobs.puts, v.StorageBackends, v.SyncFailures)
 	}
 	blobs.failPut = nil
@@ -114,8 +114,8 @@ func TestRealUploadAutoSyncAndPriorityFallback(t *testing.T) {
 		failed   []string
 		want     string
 	}{
-		{"cnb", nil, "cnb_repo"}, {"github", nil, "github_release"}, {"local", nil, "local"},
-		{"cnb", []string{"cnb_repo"}, "github_release"}, {"github", []string{"github_release", "cnb_repo"}, "local"},
+		{"cnb", nil, "cnb_release"}, {"github", nil, "github_release"}, {"local", nil, "local"},
+		{"cnb", []string{"cnb_release"}, "github_release"}, {"github", []string{"github_release", "cnb_release"}, "local"},
 	} {
 		runtime.DownloadPriority = tc.priority
 		f.cfg.ApplyRuntime(runtime)
@@ -133,7 +133,7 @@ func TestRealUploadAutoSyncAndPriorityFallback(t *testing.T) {
 func TestRealSynchronizationAuthorizationIntegrityAndCompensation(t *testing.T) {
 	f := newRealFixture(t)
 	p := f.project(t, "sync-guards")
-	blobs := &replicaTestBlobs{available: []string{"local", "cnb_repo", "cnb_release"}, data: []byte("file")}
+	blobs := &replicaTestBlobs{available: []string{"local", "cnb_release"}, data: []byte("file")}
 	f.server.blobs = blobs
 	w := runReleaseRequest(f.server, releaseUploadRequest(t, f, p.ID, "mod.jar", map[string]string{"version_number": "1.0"}))
 	v := replicaVersionResponse(t, w, 201)
@@ -141,7 +141,7 @@ func TestRealSynchronizationAuthorizationIntegrityAndCompensation(t *testing.T) 
 	for _, scopes := range [][]string{{security.ActionDownload}, {security.ActionVersionsWrite}, {security.ActionVersionsRead}} {
 		_, key := f.token(t, p.ID, scopes, 100)
 		before := len(blobs.puts)
-		w = f.do("POST", path, `{"backend":"cnb_repo"}`, key, false)
+		w = f.do("POST", path, `{"backend":"cnb_release"}`, key, false)
 		if w.Code != 403 || len(blobs.puts) != before {
 			t.Fatal("sync bypassed download/write authorization", w.Code)
 		}
@@ -151,7 +151,7 @@ func TestRealSynchronizationAuthorizationIntegrityAndCompensation(t *testing.T) 
 	}
 	original := bytes.Clone(blobs.data)
 	blobs.data[0] ^= 1
-	if w := f.do("POST", path, `{"backend":"cnb_repo"}`, "", true); w.Code != 502 {
+	if w := f.do("POST", path, `{"backend":"cnb_release"}`, "", true); w.Code != 502 {
 		t.Fatal("corrupt source synchronized", w.Code)
 	}
 	blobs.data = original
@@ -161,8 +161,8 @@ func TestRealSynchronizationAuthorizationIntegrityAndCompensation(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	w = f.do("POST", path, `{"backend":"cnb_repo"}`, "", true)
-	if w.Code != 404 || !reflect.DeepEqual(blobs.deletes, []string{"cnb_repo"}) {
+	w = f.do("POST", path, `{"backend":"cnb_release"}`, "", true)
+	if w.Code != 404 || !reflect.DeepEqual(blobs.deletes, []string{"cnb_release"}) {
 		t.Fatal("deleted row resurrected or orphan replica not cleaned", w.Code, blobs.deletes)
 	}
 }
@@ -228,7 +228,7 @@ func TestRealCNBSettingsRedactionAvailabilityAndFailureRecovery(t *testing.T) {
 		}
 	}
 	w := f.do("GET", "/api/v1/settings/storage", "", "", true)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "cnb_repo") || strings.Contains(w.Body.String(), "org/group") || strings.Contains(w.Body.String(), "cnb-secret") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "cnb_release") || strings.Contains(w.Body.String(), "org/group") || strings.Contains(w.Body.String(), "cnb-secret") {
 		t.Fatal("unsafe availability", w.Code, w.Body.String())
 	}
 	p := f.project(t, "storage-options")
@@ -255,7 +255,7 @@ func TestRealCNBSettingsRedactionAvailabilityAndFailureRecovery(t *testing.T) {
 		t.Fatal("disconnect retained credentials", w.Code)
 	}
 	w = f.do("GET", "/api/v1/settings/storage", "", "", true)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "cnb_repo") {
+	if w.Code != 200 || strings.Contains(w.Body.String(), "cnb_release") {
 		t.Fatal("disconnected source still selectable")
 	}
 }

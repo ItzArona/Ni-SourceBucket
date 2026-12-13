@@ -9,13 +9,10 @@ func (m *Manager) AvailableBackends() []string {
 	defer m.mu.RUnlock()
 	out := []string{"local"}
 	if m.config.AuthMode != "none" && m.config.AuthMode != "" && m.config.Repo != "" {
-		out = append(out, "github_contents", "github_release")
-	}
-	if m.config.AuthMode == "pat" && m.config.Token != "" {
-		out = append(out, "github_gist")
+		out = append(out, "github_release")
 	}
 	if m.cnbConfig.AuthMode == "pat" && m.cnbConfig.Token != "" && m.cnbConfig.Repo != "" {
-		out = append(out, "cnb_repo", "cnb_release")
+		out = append(out, "cnb_release")
 	}
 	return out
 }

@@ -256,7 +256,7 @@ func (a *scopedAuth) Authorize(ctx context.Context, p Principal, action, project
 
 func TestDownloadAuthorizesBeforeOpeningBlob(t *testing.T) {
 	repo := newMemoryRepo()
-	repo.versions["v1"] = domain.Version{ID: "v1", ProjectID: "private", Size: 4, Storage: domain.StoredObject{Repo: "private/repo", GistID: "secret"}}
+	repo.versions["v1"] = domain.Version{ID: "v1", ProjectID: "private", Size: 4, Storage: domain.StoredObject{Repo: "private/repo", Tag: "secret"}}
 	blobs := &trackingBlobs{}
 	auth := &scopedAuth{}
 	s := New(&config.Config{PublicURL: "https://bucket.example"}, auth, WithRepository(repo), WithStorage(blobs))

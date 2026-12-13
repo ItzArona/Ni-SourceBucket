@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -98,52 +97,6 @@ func (m *Manager) openRelease(ctx context.Context, token string, o domain.Stored
 		return nil, 0, err
 	}
 	return m.downloadResponse(ctx, "download release asset", response, o.Size)
-}
-
-func (m *Manager) putContents(ctx context.Context, token, repo, branch, key, filename, projectID string, source io.Reader, size int64) (domain.StoredObject, error) {
-	data, err := readSource(ctx, source, size, contentsLimit)
-	if err != nil {
-		return domain.StoredObject{}, err
-	}
-	path := "nsb/" + projectID + "/" + key + "/" + filename
-	payload := struct {
-		Message string `json:"message"`
-		Content string `json:"content"`
-		Branch  string `json:"branch"`
-	}{"Store nsb object " + key, base64.StdEncoding.EncodeToString(data), branch}
-	var created struct {
-		Content struct {
-			SHA  string `json:"sha"`
-			Path string `json:"path"`
-		} `json:"content"`
-	}
-	// No SHA in this PUT: a collision must fail instead of overwriting an object.
-	if err = m.apiJSON(ctx, "store Contents object", http.MethodPut, "/repos/"+repo+"/contents/"+escapedPath(path), nil, token, payload, &created, http.StatusCreated); err != nil {
-		return domain.StoredObject{}, err
-	}
-	if !validSHA(created.Content.SHA) || created.Content.Path != path {
-		return domain.StoredObject{}, errors.New("GitHub Contents create: invalid object path or SHA")
-	}
-	return domain.StoredObject{Backend: "github_contents", Key: key, Repo: repo, Branch: branch, Path: path, SHA: created.Content.SHA, Size: size}, nil
-}
-
-func (m *Manager) openContents(ctx context.Context, token string, o domain.StoredObject) (io.ReadCloser, int64, error) {
-	// Read the immutable blob, not a mutable branch/path that the repo owner
-	// could later replace. The SHA came from the authenticated Contents PUT.
-	response, err := m.request(ctx, "download Contents object", http.MethodGet, "/repos/"+o.Repo+"/git/blobs/"+o.SHA, nil, token, nil, 0, false, "application/vnd.github.raw+json")
-	if err != nil {
-		return nil, 0, err
-	}
-	return m.downloadResponse(ctx, "download Contents object", response, o.Size)
-}
-
-func (m *Manager) deleteContents(ctx context.Context, token string, o domain.StoredObject) error {
-	payload := struct {
-		Message string `json:"message"`
-		SHA     string `json:"sha"`
-		Branch  string `json:"branch"`
-	}{"Delete nsb object " + o.Key, o.SHA, o.Branch}
-	return m.apiJSON(ctx, "delete Contents object", http.MethodDelete, "/repos/"+o.Repo+"/contents/"+escapedPath(o.Path), nil, token, payload, nil, http.StatusOK)
 }
 
 func allowedAssetURL(u *url.URL) bool {

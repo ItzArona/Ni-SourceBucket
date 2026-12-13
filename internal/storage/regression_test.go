@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -256,53 +255,6 @@ func (failingResponseBody) Read([]byte) (int, error) {
 	return 0, fmt.Errorf("%s https://private.invalid/?signature=private", testToken)
 }
 func (failingResponseBody) Close() error { return nil }
-
-func TestContentSizeBoundaryAccepted(t *testing.T) {
-	m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/repos/owner/repo" {
-			writeJSON(t, w, http.StatusOK, repoJSON(true, true, "owner/repo"))
-			return
-		}
-		if r.Method != http.MethodPut {
-			t.Fatal("unexpected Contents boundary method")
-		}
-		var payload struct {
-			Content string `json:"content"`
-		}
-		if json.NewDecoder(r.Body).Decode(&payload) != nil || int64(len(payload.Content)) != ((contentsLimit+2)/3)*4 {
-			t.Fatal("Contents 10 MiB boundary was not base64 encoded")
-		}
-		writeJSON(t, w, http.StatusCreated, map[string]any{"content": map[string]string{"sha": testSHA, "path": "nsb/p/" + testKey + "/mod.jar"}})
-	})
-	m.SetGitHub(patConfig())
-	if _, err := m.Put(context.Background(), "github_contents", testKey, "mod.jar", testSource(t, bytes.Repeat([]byte{1}, int(contentsLimit))), "p", "v"); err != nil {
-		t.Fatalf("exact Contents boundary rejected: %v", err)
-	}
-}
-
-func TestContentsDownloadUsesSavedImmutableSHA(t *testing.T) {
-	original, replaced := []byte("original"), []byte("replaced")
-	m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) {
-		requirePAT(t, r)
-		if r.URL.Path == "/repos/owner/repo/git/blobs/"+testSHA {
-			w.Header().Set("Content-Length", fmt.Sprint(len(original)))
-			w.Write(original)
-			return
-		}
-		if strings.Contains(r.URL.Path, "/contents/") {
-			t.Error("immutable Contents object read via mutable branch/path")
-			w.Header().Set("Content-Length", fmt.Sprint(len(replaced)))
-			w.Write(replaced)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	m.SetGitHub(patConfig())
-	o := domain.StoredObject{Backend: "github_contents", Key: testKey, Repo: "owner/repo", Branch: "main", Path: "nsb/p/" + testKey + "/mod.jar", SHA: testSHA, Size: int64(len(original))}
-	if !bytes.Equal(readObject(t, m, o), original) {
-		t.Fatal("repository file edit changed a stored version")
-	}
-}
 
 type cancelOnSecondErrContext struct {
 	context.Context

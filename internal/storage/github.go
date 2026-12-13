@@ -344,12 +344,4 @@ func (m *Manager) CreatePrivateRepo(ctx context.Context, c domain.GitHubConfig, 
 	return info, err
 }
 
-func escapedPath(path string) string {
-	parts := strings.Split(path, "/")
-	for i := range parts {
-		parts[i] = url.PathEscape(parts[i])
-	}
-	return strings.Join(parts, "/")
-}
-
 func idString(id int64) string { return strconv.FormatInt(id, 10) }

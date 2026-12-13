@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -56,7 +55,7 @@ func TestLocalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Key != testKey || o.Path != testKey || o.Backend != "local" || o.Size != int64(len(data)) || o.Encrypted {
+	if o.Key != testKey || o.Path != testKey || o.Backend != "local" || o.Size != int64(len(data)) {
 		t.Fatalf("unexpected object: %#v", o)
 	}
 	encoded, _ := json.Marshal(o)
@@ -170,52 +169,6 @@ func TestLocalContextCancellation(t *testing.T) {
 	}
 	if _, _, err := m.Open(ctx, domain.StoredObject{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("open cancellation: %v", err)
-	}
-}
-
-func TestGistEncryptionAuthenticatesKeyAndCiphertext(t *testing.T) {
-	master := testMasterKey()
-	m := New(t.TempDir(), master)
-	master[0] ^= 0xff
-	plain := []byte("private mod bytes\x00\xff")
-	encoded, err := m.encryptGist(testKey, plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(encoded, string(plain)) {
-		t.Fatal("plaintext in encrypted envelope")
-	}
-	decoded, err := m.decryptGist(testKey, encoded)
-	if err != nil || !bytes.Equal(decoded, plain) {
-		t.Fatalf("decrypt: %v", err)
-	}
-	second, err := m.encryptGist(testKey, plain)
-	if err != nil || second == encoded {
-		t.Fatal("GCM nonce was reused")
-	}
-	if _, err = m.decryptGist(otherTestKey, encoded); err == nil {
-		t.Fatal("AAD did not bind storage key")
-	}
-	payload, _ := base64.StdEncoding.DecodeString(encoded)
-	payload[len(payload)-1] ^= 1
-	if _, err = m.decryptGist(testKey, base64.StdEncoding.EncodeToString(payload)); err == nil {
-		t.Fatal("ciphertext tampering was not detected")
-	}
-	wrong := New(t.TempDir(), bytes.Repeat([]byte{0x24}, 32))
-	if _, err = wrong.decryptGist(testKey, encoded); err == nil {
-		t.Fatal("wrong master key accepted")
-	}
-	invalid := New(t.TempDir(), []byte("short"))
-	if _, err = invalid.encryptGist(testKey, plain); err == nil {
-		t.Fatal("non-AES256 master key accepted")
-	}
-	if _, err = m.encryptGist(testKey, make([]byte, gistLimit+1)); err == nil {
-		t.Fatal("oversized Gist accepted")
-	}
-	for _, malformed := range []string{"", "not base64", base64.StdEncoding.EncodeToString([]byte("NSBG1"))} {
-		if _, err = m.decryptGist(testKey, malformed); err == nil {
-			t.Errorf("accepted malformed envelope %q", malformed)
-		}
 	}
 }
 

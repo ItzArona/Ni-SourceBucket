@@ -143,14 +143,6 @@ func validSHA(s string) bool {
 	return err == nil
 }
 
-func validGistID(s string) bool {
-	if len(s) < 5 || len(s) > 64 {
-		return false
-	}
-	_, err := hex.DecodeString(s)
-	return err == nil
-}
-
 func appJWT(s githubSettings, now time.Time) (string, error) {
 	if s.key == nil {
 		return "", errors.New("GitHub App RSA private key is not configured")
@@ -287,14 +279,4 @@ func (m *Manager) verifyRepositoryInstallation(ctx context.Context, jwt, install
 		return errors.New("GitHub App installation does not own the selected repository or lacks Contents write permission")
 	}
 	return nil
-}
-
-func gistToken(s githubSettings) (string, error) {
-	if s.config.AuthMode == "app" {
-		return "", errors.New("GitHub App installation tokens cannot write Gists; use a PAT with Gist permission")
-	}
-	if s.config.AuthMode != "pat" || !validToken(s.config.Token) {
-		return "", errors.New("encrypted Secret Gists require a GitHub PAT with Gist permission")
-	}
-	return s.config.Token, nil
 }

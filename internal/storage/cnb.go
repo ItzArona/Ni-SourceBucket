@@ -145,16 +145,10 @@ func (m *Manager) ValidateCNB(ctx context.Context, c domain.CNBConfig) (domain.R
 	return domain.RepositoryInfo{FullName: c.Repo, Private: true, CanPush: true, DefaultBranch: c.Branch, AuthMode: "pat"}, nil
 }
 
-func (m *Manager) putCNB(ctx context.Context, backend, key, filename, projectID, version string, source io.Reader, size int64) (domain.StoredObject, error) {
+func (m *Manager) putCNB(ctx context.Context, key, filename, projectID, version string, source io.Reader, size int64) (domain.StoredObject, error) {
 	c := m.CNB()
-	if backend == "cnb_repo" && size > contentsLimit {
-		return domain.StoredObject{}, errors.New("CNB Repo objects must not exceed 10 MiB; use Releases instead")
-	}
 	if _, err := m.ValidateCNB(ctx, c); err != nil {
 		return domain.StoredObject{}, err
-	}
-	if backend == "cnb_repo" {
-		return m.putCNBRepo(ctx, c, key, filename, source, size)
 	}
 	return m.putCNBRelease(ctx, c, key, filename, projectID, version, source, size)
 }
@@ -250,14 +244,7 @@ func allowedCNBAssetURL(u *url.URL) bool {
 }
 
 func validateCNBObject(o domain.StoredObject) error {
-	if !validCNBRepo(o.Repo) || !validFilename(o.Path) || o.Encrypted {
-		return errors.New("invalid CNB storage object")
-	}
-	if o.Backend == "cnb_repo" {
-		if o.Branch != "nsb/"+o.Key || !validSHA(o.SHA) || o.Size > contentsLimit {
-			return errors.New("invalid CNB Repo object")
-		}
-	} else if !validProjectID(o.ReleaseRef) || !validProjectID(o.AssetRef) || !validBranch(o.Tag) || !strings.HasSuffix(o.Tag, "-"+o.Key) || !strings.HasPrefix(o.Tag, "nsb-") {
+	if !validCNBRepo(o.Repo) || !validFilename(o.Path) || !validProjectID(o.ReleaseRef) || !validProjectID(o.AssetRef) || !validBranch(o.Tag) || !strings.HasSuffix(o.Tag, "-"+o.Key) || !strings.HasPrefix(o.Tag, "nsb-") {
 		return errors.New("invalid CNB Releases object")
 	}
 	return nil
@@ -269,12 +256,7 @@ func (m *Manager) openCNB(ctx context.Context, o domain.StoredObject) (io.ReadCl
 		return nil, 0, errors.New("CNB is disconnected")
 	}
 	path := "/" + o.Repo + "/-/releases/download/" + url.PathEscape(o.Tag) + "/" + url.PathEscape(o.Path)
-	accept := "application/octet-stream"
-	if o.Backend == "cnb_repo" {
-		path = "/" + o.Repo + "/-/git/contents/" + url.PathEscape(o.Path) + "?ref=" + url.QueryEscape(o.SHA)
-		accept = "application/vnd.cnb.raw+json"
-	}
-	response, err := m.cnbRequest(ctx, http.MethodGet, m.cnbURL(path), c.Token, "", accept, nil, 0)
+	response, err := m.cnbRequest(ctx, http.MethodGet, m.cnbURL(path), c.Token, "", "application/octet-stream", nil, 0)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -310,8 +292,5 @@ func (m *Manager) deleteCNB(ctx context.Context, o domain.StoredObject) error {
 		return errors.New("CNB is disconnected")
 	}
 	path := "/" + o.Repo + "/-/releases/" + o.ReleaseRef + "/assets/" + o.AssetRef
-	if o.Backend == "cnb_repo" {
-		path = "/" + o.Repo + "/-/git/branches/" + url.PathEscape(o.Branch)
-	}
 	return m.cnbJSON(ctx, http.MethodDelete, path, c.Token, nil, nil, 200, 204, 404)
 }

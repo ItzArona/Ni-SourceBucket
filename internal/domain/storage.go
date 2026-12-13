@@ -43,33 +43,22 @@ func (o StoredObject) Backends() []string {
 	return out
 }
 
-// AutoSyncTargets keeps one copy per non-primary source, preferring Releases for
-// large artifacts. A PAT-only GitHub connection can fall back to encrypted Gists.
+// AutoSyncTargets keeps one copy per non-primary source.
 func AutoSyncTargets(policy, primary string, available []string) []string {
 	out := []string{}
-	for _, candidates := range [][]string{{"local"}, {"github_release", "github_contents", "github_gist"}, {"cnb_release", "cnb_repo"}} {
-		source := StorageSource(candidates[0])
+	for _, backend := range []string{"local", "github_release", "cnb_release"} {
+		source := StorageSource(backend)
 		if source == StorageSource(primary) {
 			continue
 		}
-		wanted := policy == "all" || policy == "cloud" && source != "local" || policy == source
-		if !wanted {
+		if policy != "all" && !(policy == "cloud" && source != "local") && policy != source {
 			continue
 		}
-		selected := ""
-		for _, backend := range candidates {
-			for _, candidate := range available {
-				if candidate == backend {
-					selected = backend
-					break
-				}
-			}
-			if selected != "" {
+		for _, candidate := range available {
+			if candidate == backend {
+				out = append(out, backend)
 				break
 			}
-		}
-		if selected != "" {
-			out = append(out, selected)
 		}
 	}
 	return out

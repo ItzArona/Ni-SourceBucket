@@ -245,7 +245,7 @@ func ValidateRuntime(r Runtime) error {
 
 func ValidBackend(b string) bool {
 	switch b {
-	case "local", "github_release", "github_contents", "github_gist", "cnb_repo", "cnb_release":
+	case "local", "github_release", "cnb_release":
 		return true
 	}
 	return false

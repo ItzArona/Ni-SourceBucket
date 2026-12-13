@@ -17,10 +17,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +27,6 @@ import (
 
 const testToken = "ghp_DO_NOT_LEAK_PRIVATE_TOKEN"
 const testSHA = "0123456789abcdef0123456789abcdef01234567"
-const testGistID = "0123456789abcdef0123456789abcdef"
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
@@ -118,7 +115,7 @@ func TestSetGitHubSyntaxAndConfigCopy(t *testing.T) {
 		t.Fatal("empty auth mode did not disconnect and clear token cache")
 	}
 	if err := m.SetGitHub(domain.GitHubConfig{AuthMode: "pat", Token: testToken}); err != nil {
-		t.Fatal("PAT-only Gist config should not require a repository")
+		t.Fatal("PAT configuration may be saved before a repository is selected")
 	}
 }
 
@@ -157,7 +154,7 @@ func TestValidatePATRequiresPrivateAndPush(t *testing.T) {
 }
 
 func TestRemotePutChecksRepositoryBeforeWriting(t *testing.T) {
-	for _, backend := range []string{"github_release", "github_contents"} {
+	for _, backend := range []string{"github_release"} {
 		for _, private := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/private=%v", backend, private), func(t *testing.T) {
 				requests := 0
@@ -412,198 +409,6 @@ func TestReleaseRejectsUntrustedRedirects(t *testing.T) {
 	}
 }
 
-func TestContentsAuthenticatedRoundTrip(t *testing.T) {
-	data := []byte("contents bytes\x00\xff")
-	objectPath := "nsb/project-1/" + testKey + "/mod file.jar"
-	var writes, deletes, reads atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requirePAT(t, r)
-		if r.URL.Path == "/repos/owner/repo" && r.Method == http.MethodGet {
-			writeJSON(t, w, http.StatusOK, repoJSON(true, true, "owner/repo"))
-			return
-		}
-		if r.URL.Path == "/repos/owner/repo/git/blobs/"+testSHA && r.Method == http.MethodGet {
-			if r.Header.Get("Accept") != "application/vnd.github.raw+json" || r.URL.RawQuery != "" {
-				t.Error("Contents GET did not use authenticated immutable raw blob API")
-			}
-			reads.Add(1)
-			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
-			w.Write(data)
-			return
-		}
-		if r.URL.Path != "/repos/owner/repo/contents/"+objectPath {
-			t.Errorf("unexpected Contents path: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		switch r.Method {
-		case http.MethodPut:
-			var payload map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Error(err)
-				return
-			}
-			encoded, _ := payload["content"].(string)
-			decoded, err := base64.StdEncoding.DecodeString(encoded)
-			if err != nil || !bytes.Equal(decoded, data) || payload["branch"] != "main" || payload["sha"] != nil {
-				t.Error("Contents PUT payload incorrect or allowed overwrite")
-			}
-			writes.Add(1)
-			writeJSON(t, w, http.StatusCreated, map[string]any{"content": map[string]string{"sha": testSHA, "path": objectPath}, "download_url": "https://attacker.invalid/raw"})
-		case http.MethodDelete:
-			var payload struct {
-				SHA    string `json:"sha"`
-				Branch string `json:"branch"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.SHA != testSHA || payload.Branch != "main" {
-				t.Error("Contents DELETE missing object SHA or branch")
-			}
-			deletes.Add(1)
-			writeJSON(t, w, http.StatusOK, map[string]any{})
-		default:
-			t.Errorf("unexpected Contents method %s", r.Method)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-		}
-	}))
-	defer server.Close()
-	m := New(t.TempDir(), testMasterKey())
-	m.client, m.baseURL = server.Client(), server.URL
-	m.SetGitHub(patConfig())
-	o, err := m.Put(context.Background(), "github_contents", testKey, "mod file.jar", testSource(t, data), "project-1", "1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o.Path != objectPath || o.SHA != testSHA || o.Size != int64(len(data)) {
-		t.Fatalf("Contents object: %#v", o)
-	}
-	if !bytes.Equal(readObject(t, m, o), data) {
-		t.Fatal("Contents roundtrip bytes changed")
-	}
-	if err = m.Delete(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	if writes.Load() != 1 || reads.Load() != 1 || deletes.Load() != 1 {
-		t.Fatal("Contents operations incomplete")
-	}
-}
-
-func TestContentsSizeAndObjectBoundary(t *testing.T) {
-	m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) { t.Error("invalid Contents object reached GitHub") })
-	m.SetGitHub(patConfig())
-	path := testSource(t, nil)
-	if err := os.Truncate(path, contentsLimit+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Put(context.Background(), "github_contents", testKey, "mod.jar", path, "project-1", "1"); err == nil || !strings.Contains(err.Error(), "10 MiB") {
-		t.Fatalf("Contents size limit: %v", err)
-	}
-	o := domain.StoredObject{Backend: "github_contents", Key: testKey, Repo: "owner/repo", Branch: "main", Path: "nsb/project-1/" + testKey + "/mod.jar", SHA: testSHA, Size: 1}
-	for _, badPath := range []string{"../other", "nsb/project-1/" + otherTestKey + "/mod.jar", "nsb/../" + testKey + "/mod.jar", "nsb/project-1/" + testKey + "/../mod.jar"} {
-		bad := o
-		bad.Path = badPath
-		if _, _, err := m.Open(context.Background(), bad); err == nil {
-			t.Error("invalid Contents path opened")
-		}
-		if err := m.Delete(context.Background(), bad); err == nil {
-			t.Error("invalid Contents path deleted")
-		}
-	}
-}
-
-func TestEncryptedGistAPIRoundTripAndTruncation(t *testing.T) {
-	data := []byte("do not put plaintext in a Secret Gist\x00\xff")
-	var encoded string
-	var truncated bool
-	var created, fetched, deleted int
-	m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) {
-		requirePAT(t, r)
-		if r.URL.Host != "api.github.com" {
-			t.Fatal("Gist raw_url fetched")
-		}
-		switch r.Method + " " + r.URL.Path {
-		case "POST /gists":
-			var payload struct {
-				Public bool                `json:"public"`
-				Files  map[string]gistFile `json:"files"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Fatal(err)
-			}
-			if payload.Public || len(payload.Files) != 1 {
-				t.Fatal("Gist not explicitly public:false")
-			}
-			encoded = payload.Files[gistFilename(testKey)].Content
-			if encoded == "" || strings.Contains(encoded, string(data)) {
-				t.Fatal("Gist plaintext was not encrypted")
-			}
-			created++
-			writeJSON(t, w, http.StatusCreated, map[string]any{"id": testGistID, "public": false})
-		case "GET /gists/" + testGistID:
-			fetched++
-			writeJSON(t, w, http.StatusOK, map[string]any{"id": testGistID, "public": false, "files": map[string]any{gistFilename(testKey): map[string]any{"content": encoded, "size": len(encoded), "truncated": truncated, "raw_url": "https://attacker.invalid/secret-raw-url"}}})
-		case "DELETE /gists/" + testGistID:
-			deleted++
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			t.Errorf("unexpected Gist request: %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	if err := m.SetGitHub(domain.GitHubConfig{AuthMode: "pat", Token: testToken}); err != nil {
-		t.Fatal(err)
-	}
-	o, err := m.Put(context.Background(), "github_gist", testKey, "private.jar", testSource(t, data), "project-1", "1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !o.Encrypted || o.GistID != testGistID || o.Size != int64(len(data)) || o.Path != gistFilename(testKey) {
-		t.Fatalf("Gist object: %#v", o)
-	}
-	if !bytes.Equal(readObject(t, m, o), data) {
-		t.Fatal("Gist roundtrip changed bytes")
-	}
-	truncated = true
-	if _, _, err := m.Open(context.Background(), o); err == nil || !strings.Contains(err.Error(), "truncated") || strings.Contains(err.Error(), "secret-raw-url") {
-		t.Fatalf("Gist truncation handling: %v", err)
-	}
-	if err := m.Delete(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	if created != 1 || fetched != 2 || deleted != 1 {
-		t.Fatal("Gist operations incomplete")
-	}
-	serialized, _ := json.Marshal(o)
-	if bytes.Contains(serialized, []byte("https://")) || bytes.Contains(serialized, []byte("private.jar")) {
-		t.Fatal("Gist raw URL or original name leaked")
-	}
-}
-
-func TestGistMaximumSizeAndAppRejection(t *testing.T) {
-	m := fakeManager(t, func(w http.ResponseWriter, r *http.Request) { t.Error("unsupported Gist request reached API") })
-	m.SetGitHub(domain.GitHubConfig{AuthMode: "pat", Token: testToken})
-	source := testSource(t, nil)
-	os.Truncate(source, gistLimit+1)
-	if _, err := m.Put(context.Background(), "github_gist", testKey, "mod.jar", source, "p", "v"); err == nil || !strings.Contains(err.Error(), "512 KiB") {
-		t.Fatalf("Gist size limit: %v", err)
-	}
-	max := bytes.Repeat([]byte{0x37}, int(gistLimit))
-	encoded, err := m.encryptGist(testKey, max)
-	if err != nil || len(encoded) >= 1024*1024 {
-		t.Fatal("maximum encrypted Gist exceeds API content truncation limit")
-	}
-	plain, err := m.decryptGist(testKey, encoded)
-	if err != nil || !bytes.Equal(plain, max) {
-		t.Fatal("maximum Gist encryption roundtrip failed")
-	}
-	c, _ := appTestConfig(t)
-	if err := m.SetGitHub(c); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Put(context.Background(), "github_gist", testKey, "mod.jar", testSource(t, []byte("x")), "p", "v"); err == nil || !strings.Contains(err.Error(), "cannot write Gists") {
-		t.Fatalf("GitHub App Gist error: %v", err)
-	}
-}
-
 func appTestConfig(t *testing.T) (domain.GitHubConfig, *rsa.PrivateKey) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -824,8 +629,6 @@ func TestRemoteDeleteErrorsAreReturned(t *testing.T) {
 	m.SetGitHub(patConfig())
 	for _, o := range []domain.StoredObject{
 		{Backend: "github_release", Key: testKey, Repo: "owner/repo", AssetID: 202, ReleaseID: 101, Size: 1},
-		{Backend: "github_contents", Key: testKey, Repo: "owner/repo", Branch: "main", Path: "nsb/project-1/" + testKey + "/mod.jar", SHA: testSHA, Size: 1},
-		{Backend: "github_gist", Key: testKey, GistID: testGistID, Path: gistFilename(testKey), Encrypted: true, Size: 1},
 	} {
 		err := m.Delete(context.Background(), o)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), "upstream-delete-secret") {
@@ -850,7 +653,7 @@ func TestGitHubContextCancellationAndConfigLock(t *testing.T) {
 	source := testSource(t, []byte("x"))
 	result := make(chan error, 1)
 	go func() {
-		_, err := m.Put(requestCtx, "github_contents", testKey, "mod.jar", source, "p", "v")
+		_, err := m.Put(requestCtx, "github_release", testKey, "mod.jar", source, "p", "v")
 		result <- err
 	}()
 	select {

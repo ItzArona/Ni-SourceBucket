@@ -97,7 +97,7 @@ func TestVersionReplicaConcurrentMergeAndDeletedVersion(t *testing.T) {
 	if _, err := s.AddVersionReplica(ctx, admin, p.ID, v.ID, replica); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate replica accepted", err)
 	}
-	replica.Backend, replica.Size = "cnb_repo", v.Size+1
+	replica.Backend, replica.Size = "cnb_release", v.Size+1
 	if _, err := s.AddVersionReplica(ctx, admin, p.ID, v.ID, replica); !errors.Is(err, ErrInvalid) {
 		t.Fatal("wrong replica size accepted", err)
 	}

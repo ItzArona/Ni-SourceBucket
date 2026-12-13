@@ -3,7 +3,7 @@ package config
 import "testing"
 
 func TestStoragePoliciesValidation(t *testing.T) {
-	for _, backend := range []string{"local", "github_contents", "github_release", "github_gist", "cnb_repo", "cnb_release"} {
+	for _, backend := range []string{"local", "github_release", "cnb_release"} {
 		if !ValidBackend(backend) {
 			t.Fatal("unsupported backend", backend)
 		}
