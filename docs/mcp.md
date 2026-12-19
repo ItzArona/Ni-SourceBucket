@@ -98,8 +98,42 @@ The **client must encode local archive bytes locally** as canonical standard bas
 - Maximum decoded file: **8 MiB (8,388,608 bytes)**, or the configured normal REST upload limit if smaller.
 - Maximum JSON HTTP body: `4 * ceil(decoded_limit / 3) + 128 KiB`; at 8 MiB this is **11,315,884 bytes**. This is enforced while reading even if the client omits Content-Length.
 - Compressed request bodies are not supported. Invalid JSON/schema/tool names are MCP protocol errors; oversized HTTP requests return 413.
+
 - Project/release text and lists are also schema-bounded and revalidated by the existing REST/service layer. Archive inspection retains its normal archive/parser safety limits.
 - For larger files, use the existing multipart REST upload rather than attempting chunked MCP calls. There is no chunk staging, server-path, remote download, or unbounded file tool.
+
+### Avoiding hand-written base64 for AI/agent clients
+
+`file_base64` exists so a small archive can travel inside one MCP JSON-RPC call. It is not meant to be the everyday path for an AI agent: having the model read a local archive, base64-encode it, and paste the result into a tool call wastes context, is slow for anything past a few hundred KiB, and is capped at 8 MiB regardless. The underlying REST routes already accept a normal streaming `multipart/form-data` upload with no base64 step:
+
+```text
+POST /api/v1/projects/{project_id}/inspect       field "file"  -> same result as sourcebucket_inspect_package
+POST /api/v1/projects/{project_id}/versions      field "file"  -> same result as sourcebucket_publish_release
+                                                  fields "name", "version_number", "channel", "changelog",
+                                                  "backend", "loaders" (JSON array), "mc_versions" (JSON array)
+Header: X-API-Key: <your-existing-SourceBucket-API-key>
+```
+
+An agent/MCP client should pair with a generic MCP upload tool that reads a local path and performs that multipart POST itself, instead of round-tripping the bytes through the model. [`@fuwang/mcp-upload`](https://www.npmjs.com/package/@fuwang/mcp-upload) does exactly this (`check_upload` / `upload_file` / `upload_info`) and is not SourceBucket-specific. Example client configuration:
+
+```json
+{
+  "mcpServers": {
+    "sourcebucket": { "...": "the existing sourcebucket MCP server entry" },
+    "upload": {
+      "command": "npx",
+      "args": ["-y", "@fuwang/mcp-upload"],
+      "env": {
+        "UPLOAD_ALLOWED_DIRS": "C:\\Users\\me\\builds",
+        "UPLOAD_ALLOWED_HOSTS": "your-sourcebucket-host.example",
+        "UPLOAD_HEADERS": "{\"X-API-Key\":\"<your-existing-SourceBucket-API-key>\"}"
+      }
+    }
+  }
+}
+```
+
+The agent then calls `upload_file` with the local archive path and `https://your-sourcebucket-host.example/api/v1/projects/{project_id}/versions` (plus the other form fields) instead of asking the model to transcode the file. `file_base64` and the two MCP business tools are unchanged and remain the right choice for a small archive or a client that cannot run a second local process.
 
 PowerShell client-side preparation example (do not log the encoded result or key):
 

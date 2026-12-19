@@ -9,6 +9,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -320,7 +321,7 @@ func (s *Server) curseForgeProject(r *http.Request, project domain.Project) (map
 		if len(loaders) == 0 {
 			loaders = []string{""}
 		}
-		for _, gameVersion := range version.MCVersions {
+		for _, gameVersion := range curseForgeGameVersions(version.MCVersions) {
 			for _, loader := range loaders {
 				indexes = append(indexes, map[string]any{
 					"gameVersion": gameVersion, "fileId": file["id"], "filename": version.Filename,
@@ -837,6 +838,40 @@ func (s *Server) curseForgeFiles(w http.ResponseWriter, r *http.Request, parts [
 	fail(w, http.StatusNotFound, "not found")
 }
 
+// mcVersionToken matches a dotted Minecraft version number such as "1.20.1" or "26.1".
+var mcVersionToken = regexp.MustCompile(`\d+(?:\.\d+)+`)
+
+// curseForgeGameVersions renders stored Minecraft compatibility declarations as the
+// discrete version tokens CurseForge-compatible clients expect. Ni-SourceBucket keeps
+// Maven-style interval declarations (e.g. "[1.20.1,1.21)") verbatim and never expands
+// them into a guessed list of every version in between (see domain.NormalizeCompatibility).
+// The CurseForge file/version-list protocol, however, has no notion of a range: every
+// entry in "gameVersions" must be an exact version string, or clients (including
+// HNLLauncher) silently filter the whole interval out and report an unknown version.
+// So here we surface only the literal boundary numbers already written in the
+// declaration - never a version that was not explicitly stated.
+func curseForgeGameVersions(mcVersions []string) []string {
+	out := []string{}
+	for _, value := range mcVersions {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.ContainsAny(trimmed, "[](),") {
+			if !containsFold(out, trimmed) {
+				out = append(out, trimmed)
+			}
+			continue
+		}
+		for _, token := range mcVersionToken.FindAllString(trimmed, -1) {
+			if !containsFold(out, token) {
+				out = append(out, token)
+			}
+		}
+	}
+	return out
+}
+
 func (s *Server) curseForgeFile(r *http.Request, version domain.Version) (map[string]any, error) {
 	id, err := s.curseForgeID(r.Context(), "file", version.ID)
 	if err != nil {
@@ -851,7 +886,7 @@ func (s *Server) curseForgeFile(r *http.Request, version domain.Version) (map[st
 		hashes = append(hashes, map[string]any{"value": version.SHA1, "algo": 1})
 	}
 	// CurseForge algo=2 means MD5, not SHA512. Omit hashes we do not store.
-	gameVersions := append([]string{}, version.MCVersions...)
+	gameVersions := curseForgeGameVersions(version.MCVersions)
 	for _, loader := range version.Loaders {
 		name := curseForgeLoaderName(loader)
 		if name != "" && !containsFold(gameVersions, name) {

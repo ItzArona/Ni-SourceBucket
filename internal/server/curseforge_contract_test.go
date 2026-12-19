@@ -233,6 +233,24 @@ func TestCurseForgeRealAuthorizationPublicationAndFileContract(t *testing.T) {
 	}
 }
 
+// A declared Minecraft compatibility range (Maven-style interval, preserved verbatim
+// by domain.NormalizeCompatibility) has no discrete version a CurseForge client can
+// recognize. curseForgeFile must surface the literal boundary numbers instead of the
+// raw interval syntax, or clients such as HNLLauncher filter every entry out and
+// report an unknown game version (regression for the Ni-SourceBucket/HNLLauncher
+// "未知版本" report).
+func TestCurseForgeFileExposesIntervalBoundariesNotRawRangeSyntax(t *testing.T) {
+	s := newCurseForgeTestServer(newMemoryRepo(), newCurseForgeTestIDs())
+	version := domain.Version{ID: "v1", ProjectID: "p1", Name: "v1", Filename: "mod.jar", Loaders: []string{"forge"}, MCVersions: []string{"[1.20.1,1.21)"}}
+	file, err := s.curseForgeFile(httptest.NewRequest(http.MethodGet, "/", nil), version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(file["gameVersions"], []string{"1.20.1", "1.21", "Forge"}) {
+		t.Fatalf("raw interval syntax leaked into gameVersions: %v", file["gameVersions"])
+	}
+}
+
 func TestCurseForgeMissingStoreAndRepositoryFailClosed(t *testing.T) {
 	server := newCurseForgeTestServer(newMemoryRepo(), nil)
 	server.repo = nil
