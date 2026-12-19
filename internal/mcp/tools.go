@@ -58,18 +58,20 @@ type updateProjectInput struct {
 	Loaders     *[]string `json:"loaders,omitempty"`
 }
 
-type inspectInput struct {
-	Filename   string `json:"filename"`
-	FileBase64 string `json:"file_base64"`
+type requestInspectUploadInput struct {
+	Filename string `json:"filename"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
 }
 
-type publishInput struct {
+type requestPublishUploadInput struct {
 	ProjectID     string   `json:"project_id"`
 	VersionNumber string   `json:"version_number"`
 	MCVersions    []string `json:"mc_versions"`
 	Loaders       []string `json:"loaders"`
 	Filename      string   `json:"filename"`
-	FileBase64    string   `json:"file_base64"`
+	SHA256        string   `json:"sha256"`
+	Size          int64    `json:"size"`
 	Name          string   `json:"name,omitempty"`
 	Channel       string   `json:"channel,omitempty"`
 	Changelog     string   `json:"changelog,omitempty"`
@@ -157,21 +159,24 @@ func registerTools(server *sdk.Server, backend Backend, limit int64) {
 		func(ctx context.Context, _ *sdk.CallToolRequest, in releaseIDInput) (*sdk.CallToolResult, Result, error) {
 			return execute(ctx, backend, Operation{Kind: GetRelease, ProjectID: in.ProjectID, VersionID: in.VersionID})
 		})
-	fileFields := func() map[string]any {
+	ticketFields := func() map[string]any {
 		return map[string]any{
-			"filename":    map[string]any{"type": "string", "minLength": 1, "maxLength": 255, "description": "Plain archive filename, not a server/client path. Must end with .jar, .zip or .mrpack."},
-			"file_base64": map[string]any{"type": "string", "minLength": 4, "maxLength": (limit + 2) / 3 * 4, "description": "Canonical standard base64 of bytes encoded locally by the client, no whitespace or data URL prefix. Decoded limit is min(8 MiB, normal REST upload limit). Never send a host filesystem path or remote URL."},
+			"filename": map[string]any{"type": "string", "minLength": 1, "maxLength": 255, "description": "Plain archive filename, not a server/client path. Must end with .jar, .zip or .mrpack."},
+			"sha256":   map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase hex SHA-256 of the exact local archive bytes you are about to stream, computed locally (e.g. `sha256sum`, `Get-FileHash -Algorithm SHA256`). Never guessed or copied from elsewhere."},
+			"size":     map[string]any{"type": "integer", "minimum": 1, "maximum": limit, "description": "Exact byte length of the local archive. Bounded by the deployment's upload limit."},
 		}
 	}
-	sdk.AddTool(server, tool(InspectPackage, "Inspect a client-supplied archive through the normal REST inspection service. Requires the same projects:write scope, never reads arbitrary paths or fetches URLs.", object(fileFields(), "filename", "file_base64"), true),
-		func(ctx context.Context, _ *sdk.CallToolRequest, in inspectInput) (*sdk.CallToolResult, Result, error) {
-			file, err := decodeFile(in.Filename, in.FileBase64, limit)
-			if err != nil {
-				return toolResult(nil, err)
+	sdk.AddTool(server, tool(InspectPackage,
+		"Request a one-time upload ticket for archive inspection, requiring the same projects:write scope as normal REST inspection. Returns upload_url, method (PUT) and expires_at: stream the exact local archive bytes there yourself (curl --upload-file / Invoke-WebRequest -InFile / any HTTP client with terminal/filesystem access), unencoded and with no request body transformation. Do not read the file into this conversation or encode it as base64. The PUT response IS the inspection result, revalidated server-side against the declared sha256/size; a ticket is single-use and short-lived, and a hash mismatch consumes it, so mint a fresh one to retry.",
+		object(ticketFields(), "filename", "sha256", "size"), false),
+		func(ctx context.Context, _ *sdk.CallToolRequest, in requestInspectUploadInput) (*sdk.CallToolResult, Result, error) {
+			if in.Filename == "" {
+				return toolResult(nil, invalid("filename is required"))
 			}
-			return execute(ctx, backend, Operation{Kind: InspectPackage, Filename: in.Filename, File: file})
+			fields := map[string]any{"sha256": in.SHA256, "size": in.Size}
+			return execute(ctx, backend, Operation{Kind: InspectPackage, Filename: in.Filename, Fields: fields})
 		})
-	publishFields := fileFields()
+	publishFields := ticketFields()
 	publishFields["project_id"] = idSchema()
 	publishFields["version_number"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 200, "description": "New release version, not Minecraft game version. Must not already exist within this project. No semver-only restriction."}
 	publishFields["mc_versions"] = listSchema(128, 200)
@@ -179,17 +184,15 @@ func registerTools(server *sdk.Server, backend Backend, limit int64) {
 	publishFields["name"] = text(200)
 	publishFields["channel"] = map[string]any{"type": "string", "enum": []string{"release", "beta", "alpha"}}
 	publishFields["changelog"] = text(64 << 10)
-	sdk.AddTool(server, tool(PublishRelease, "Publish a validated archive via the shared REST release service, requiring versions:write scope. Explicit version_number, Minecraft mc_versions and loaders are required. Same-project duplicate release version OR filename is rejected, never overwritten: increment version_number and rename the output artifact when filename conflicts. The same mc_versions may be reused across updates. Uses administrator-selected default storage.", object(publishFields, "project_id", "version_number", "mc_versions", "loaders", "filename", "file_base64"), false),
-		func(ctx context.Context, _ *sdk.CallToolRequest, in publishInput) (*sdk.CallToolResult, Result, error) {
+	sdk.AddTool(server, tool(PublishRelease,
+		"Request a one-time upload ticket for a release, requiring versions:write scope. Every business field (version_number, mc_versions, loaders, etc.) is declared now; only the archive bytes are deferred. Returns upload_url, method (PUT) and expires_at: stream the exact local archive bytes there yourself (curl --upload-file / Invoke-WebRequest -InFile / any HTTP client with terminal/filesystem access), unencoded and with no request body transformation. Do not read the file into this conversation or encode it as base64. The PUT response IS the created release, through the same shared release service and duplicate-version/filename rejection as REST; a ticket is single-use and short-lived, and a hash mismatch consumes it, so mint a fresh one (new version_number/filename if the failure was a duplicate) to retry. Uses administrator-selected default storage.",
+		object(publishFields, "project_id", "version_number", "mc_versions", "loaders", "filename", "sha256", "size"), false),
+		func(ctx context.Context, _ *sdk.CallToolRequest, in requestPublishUploadInput) (*sdk.CallToolResult, Result, error) {
 			if strings.TrimSpace(in.VersionNumber) == "" || len(in.MCVersions) == 0 {
 				return toolResult(nil, invalid("version_number and at least one mc_versions entry are required; loaders may be empty only for project types that do not use a loader"))
 			}
-			file, err := decodeFile(in.Filename, in.FileBase64, limit)
-			if err != nil {
-				return toolResult(nil, err)
-			}
-			fields := map[string]any{"version_number": in.VersionNumber, "mc_versions": in.MCVersions, "loaders": in.Loaders, "name": in.Name, "channel": in.Channel, "changelog": in.Changelog}
-			return execute(ctx, backend, Operation{Kind: PublishRelease, ProjectID: in.ProjectID, Fields: fields, Filename: in.Filename, File: file})
+			fields := map[string]any{"version_number": in.VersionNumber, "mc_versions": in.MCVersions, "loaders": in.Loaders, "name": in.Name, "channel": in.Channel, "changelog": in.Changelog, "sha256": in.SHA256, "size": in.Size}
+			return execute(ctx, backend, Operation{Kind: PublishRelease, ProjectID: in.ProjectID, Fields: fields, Filename: in.Filename})
 		})
 }
 

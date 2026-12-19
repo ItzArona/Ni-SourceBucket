@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +112,7 @@ func TestProtocolInvalidToolsAndArguments(t *testing.T) {
 		callBody(t, "sourcebucket_get_project", map[string]any{"project_id": "../escape"}),
 		callBody(t, "sourcebucket_create_project", map[string]any{"name": "x", "type": "mod", "id": "forged"}),
 		callBody(t, "sourcebucket_list_projects", map[string]any{"limit": 101}),
-		callBody(t, "sourcebucket_inspect_package", map[string]any{"filename": "x.jar", "file_base64": "eA==", "path": "C:/secret"}),
+		callBody(t, "sourcebucket_inspect_package", map[string]any{"filename": "x.jar", "sha256": strings.Repeat("a", 64), "size": 10, "path": "C:/secret"}),
 	} {
 		response := protocolRequest(handler, http.MethodPost, body, nil)
 		if !strings.Contains(response.Body.String(), `"error"`) || !strings.Contains(response.Body.String(), `-32602`) {
@@ -159,41 +158,28 @@ func TestProtocolVersionMethodContentAndBodyLimits(t *testing.T) {
 	}
 }
 
-func TestFileTransportRejectsPathsMalformedBase64AndOversize(t *testing.T) {
-	for _, tc := range []struct {
-		filename, data string
-		limit          int64
-	}{
-		{"../secret.jar", "eA==", 10}, {"C:\\secret.jar", "eA==", 10},
-		{"file.txt", "eA==", 10}, {"file.jar", "data:application/zip;base64,eA==", 100},
-		{"file.jar", "eA==\n", 10}, {"file.jar", "eB==", 10},
-		{"file.jar", "???", 10}, {"file.jar", "", 10},
-		{"file.jar", base64.StdEncoding.EncodeToString([]byte("four")), 3},
-	} {
-		if _, err := decodeFile(tc.filename, tc.data, tc.limit); err == nil {
-			t.Fatalf("unsafe file accepted: %+v", tc)
-		}
-	}
-	if file, err := decodeFile("test.jar", "eA==", 1); err != nil || string(file) != "x" {
-		t.Fatalf("valid bounded base64: %q %+v", file, err)
-	}
-	if FileLimit(1) != 1 || FileLimit(1<<30) != MaxFileBytes || FileLimit(0) != MaxFileBytes {
+// TestFileLimitRespectsDeploymentCeiling replaces the old base64-era test:
+// there is no decoded-byte transport left to probe, but the ticket size
+// bound a tool advertises must still track the deployment's real limit.
+func TestFileLimitRespectsDeploymentCeiling(t *testing.T) {
+	if FileLimit(1) != 1 || FileLimit(1<<30) != 1<<30 || FileLimit(0) != DefaultUploadBytes {
 		t.Fatal("file limit did not respect deployment limit")
 	}
 }
 
-func TestPublishDelegatesMetadataAndReturnsStructuredConflict(t *testing.T) {
+func TestPublishRequestsAnUploadTicketAndReturnsStructuredConflict(t *testing.T) {
 	backend := &stubBackend{failure: &ToolError{Code: "release_conflict", Message: "release already exists", Suggestion: "Increment version_number and rename the artifact; never overwrite."}}
 	handler := NewHandler(backend, 1024)
 	body := callBody(t, "sourcebucket_publish_release", map[string]any{
-		"project_id": "p1", "version_number": "build-2026.12", "mc_versions": []string{"1.21.1"}, "loaders": []string{"fabric"}, "filename": "release.jar", "file_base64": "eA==",
+		"project_id": "p1", "version_number": "build-2026.12", "mc_versions": []string{"1.21.1"}, "loaders": []string{"fabric"},
+		"filename": "release.jar", "sha256": strings.Repeat("a", 64), "size": 100,
 	})
 	response := protocolRequest(handler, http.MethodPost, body, nil)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || !strings.Contains(response.Body.String(), `"code":"release_conflict"`) || len(backend.calls) != 1 {
 		t.Fatalf("duplicate not structured as tool error: %d %s", response.Code, response.Body.String())
 	}
 	operation := backend.calls[0]
-	if operation.Kind != PublishRelease || operation.ProjectID != "p1" || operation.Fields["version_number"] != "build-2026.12" || string(operation.File) != "x" {
+	if operation.Kind != PublishRelease || operation.ProjectID != "p1" || operation.Fields["version_number"] != "build-2026.12" || operation.Fields["sha256"] != strings.Repeat("a", 64) {
 		t.Fatalf("metadata was not delegated: %+v", operation)
 	}
 }

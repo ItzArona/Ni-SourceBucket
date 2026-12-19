@@ -304,4 +304,21 @@ var schemaStatements = []string{
 		native_id TEXT NOT NULL,
 		UNIQUE(kind, native_id)
 	)`,
+	`CREATE TABLE IF NOT EXISTS upload_tickets (
+		id TEXT PRIMARY KEY NOT NULL,
+		secret_hash BLOB NOT NULL UNIQUE CHECK (length(secret_hash) = 32),
+		purpose TEXT NOT NULL CHECK (purpose IN ('inspect', 'publish')),
+		project_id TEXT NOT NULL DEFAULT '',
+		filename TEXT NOT NULL,
+		sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+		size INTEGER NOT NULL CHECK (size > 0),
+		payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
+		created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		creator_secret_hash BLOB NOT NULL CHECK (length(creator_secret_hash) = 32),
+		creator_is_api INTEGER NOT NULL CHECK (creator_is_api IN (0, 1)),
+		expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
+		created_at INTEGER NOT NULL,
+		consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1))
+	)`,
+	`CREATE INDEX IF NOT EXISTS upload_tickets_expiry_idx ON upload_tickets(expires_at)`,
 }

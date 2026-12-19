@@ -5,15 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 
 	"ni-sourcebucket/internal/cloudflare"
 	protocol "ni-sourcebucket/internal/mcp"
+	"ni-sourcebucket/internal/security"
 )
 
 type mcpRequestKey struct{}
@@ -190,15 +189,15 @@ func (b mcpBackend) Execute(ctx context.Context, operation protocol.Operation) (
 	}
 	if operation.Kind == protocol.Capabilities {
 		return map[string]any{
-			"project_types":    []string{"mod", "modpack", "resourcepack", "shader", "datapack"},
-			"release_channels": []string{"release", "beta", "alpha"},
-			"max_file_bytes":   protocol.FileLimit(b.server.cfg.MaxUploadBytes),
-			"max_json_bytes":   protocol.JSONLimit(b.server.cfg.MaxUploadBytes),
-			"max_page_size":    protocol.MaxPageSize,
-			"file_transport":   "standard_base64",
-			"duplicate_policy": "same project: existing version_number OR filename rejects; never overwrite; mc_versions may be reused",
-			"required_header":  "Apikey",
-			"transport":        "streamable_http_stateless_json",
+			"project_types":             []string{"mod", "modpack", "resourcepack", "shader", "datapack"},
+			"release_channels":          []string{"release", "beta", "alpha"},
+			"max_upload_bytes":          b.server.uploadLimit(),
+			"max_page_size":             protocol.MaxPageSize,
+			"file_transport":            "upload_ticket",
+			"upload_ticket_ttl_seconds": int64(security.UploadTicketTTL / time.Second),
+			"duplicate_policy":          "same project: existing version_number OR filename rejects; never overwrite; mc_versions may be reused",
+			"required_header":           "Apikey",
+			"transport":                 "streamable_http_stateless_json",
 		}, nil
 	}
 	method, path := http.MethodGet, "/api/v1/projects"
@@ -217,6 +216,9 @@ func (b mcpBackend) Execute(ctx context.Context, operation protocol.Operation) (
 		if operation.Kind == protocol.ListReleases || operation.Kind == protocol.GetRelease || operation.Kind == protocol.PublishRelease {
 			path += "/versions"
 		}
+		if operation.Kind == protocol.PublishRelease {
+			path += "/upload-ticket"
+		}
 		if operation.Kind == protocol.GetRelease {
 			if !identifier.MatchString(operation.VersionID) {
 				return nil, &protocol.ToolError{Code: "invalid_input", Message: "invalid version_id"}
@@ -226,7 +228,7 @@ func (b mcpBackend) Execute(ctx context.Context, operation protocol.Operation) (
 	case protocol.CreateProject:
 		method = http.MethodPost
 	case protocol.InspectPackage:
-		path += "/inspect"
+		path += "/inspect-ticket"
 	default:
 		return nil, &protocol.ToolError{Code: "invalid_input", Message: "unsupported business operation"}
 	}
@@ -242,38 +244,18 @@ func (b mcpBackend) Execute(ctx context.Context, operation protocol.Operation) (
 	}
 	if operation.Kind == protocol.InspectPackage || operation.Kind == protocol.PublishRelease {
 		method = http.MethodPost
-		var encoded bytes.Buffer
-		writer := multipart.NewWriter(&encoded)
-		keys := make([]string, 0, len(operation.Fields))
-		for key := range operation.Fields {
-			keys = append(keys, key)
+		// Mint a ticket in-process, exactly like every other MCP action: this
+		// never dials a URL and carries no archive bytes. The agent streams
+		// those itself, directly to the returned upload_url.
+		ticketFields := map[string]any{"filename": operation.Filename}
+		for key, value := range operation.Fields {
+			ticketFields[key] = value
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			value := operation.Fields[key]
-			text, isString := value.(string)
-			if !isString {
-				raw, err := json.Marshal(value)
-				if err != nil {
-					return nil, &protocol.ToolError{Code: "invalid_input", Message: "invalid release fields"}
-				}
-				text = string(raw)
-			}
-			if err := writer.WriteField(key, text); err != nil {
-				return nil, &protocol.ToolError{Code: "invalid_input", Message: "invalid release fields"}
-			}
-		}
-		part, err := writer.CreateFormFile("file", operation.Filename)
+		encoded, err := json.Marshal(ticketFields)
 		if err != nil {
-			return nil, &protocol.ToolError{Code: "invalid_input", Message: "invalid filename"}
+			return nil, &protocol.ToolError{Code: "invalid_input", Message: "invalid release fields"}
 		}
-		if _, err := part.Write(operation.File); err != nil {
-			return nil, &protocol.ToolError{Code: "unavailable", Message: "could not prepare archive"}
-		}
-		if err := writer.Close(); err != nil {
-			return nil, &protocol.ToolError{Code: "unavailable", Message: "could not prepare archive"}
-		}
-		body, contentType = &encoded, writer.FormDataContentType()
+		body = bytes.NewReader(encoded)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, path, body)
 	if err != nil {

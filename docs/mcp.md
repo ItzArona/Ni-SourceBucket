@@ -82,8 +82,8 @@ All input schemas reject unknown properties, including paths, URLs, storage refe
 | `sourcebucket_update_project`        | `project_id` plus at least one editable metadata field, including `mc_versions` and `loaders`                                | `projects:write` for that project; omitted fields remain unchanged                 |
 | `sourcebucket_list_releases`         | `project_id`; optional `offset`, `limit`                                                                                     | `versions:read` for that project                                                   |
 | `sourcebucket_get_release`           | `project_id`, `version_id`                                                                                                   | `versions:read` for the release's actual project; both IDs must agree              |
-| `sourcebucket_inspect_package`       | `filename`, `file_base64`                                                                                                    | Same global `projects:write` authorization as REST package inspection              |
-| `sourcebucket_publish_release`       | `project_id`, `version_number`, `mc_versions`, `loaders`, `filename`, `file_base64`; optional `name`, `channel`, `changelog` | `versions:write` for that project, normal shared release validation                |
+| `sourcebucket_inspect_package`       | `filename`, `sha256`, `size`                                                                                                 | Same global `projects:write` authorization as REST package inspection              |
+| `sourcebucket_publish_release`       | `project_id`, `version_number`, `mc_versions`, `loaders`, `filename`, `sha256`, `size`; optional `name`, `channel`, `changelog` | `versions:write` for that project, normal shared release validation                |
 
 List results are `{ "items": [...], "offset": 0, "limit": 25, "next_offset": 25 }`; `next_offset` is omitted at the end. Default limit is 25; maximum is 100. Read current capabilities rather than assuming a project type is supported. Publishing uses administrator-selected default storage and does not let tools configure storage backends or credentials.
 
@@ -91,58 +91,45 @@ Optional project `mc_versions` and `loaders` are compatibility defaults. On upda
 
 There are no settings, user-management, token-management, signed-link, shell, arbitrary filesystem, or arbitrary URL-fetch tools. MCP cannot read your machine's files through a server path. Tools never return storage object references or administrator credentials.
 
-## Safe file transfer and limits
+## Upload tickets: no base64, no second MCP server
 
-The **client must encode local archive bytes locally** as canonical standard base64, then supply that data as `file_base64`. SourceBucket does not read a path on your host, open an arbitrary server path, or fetch a supplied URL. Files must have a plain `.jar`, `.zip`, or `.mrpack` filename without directories. Data URLs, URL-safe base64, whitespace/newlines, and non-canonical padding are rejected.
-
-- Maximum decoded file: **8 MiB (8,388,608 bytes)**, or the configured normal REST upload limit if smaller.
-- Maximum JSON HTTP body: `4 * ceil(decoded_limit / 3) + 128 KiB`; at 8 MiB this is **11,315,884 bytes**. This is enforced while reading even if the client omits Content-Length.
-- Compressed request bodies are not supported. Invalid JSON/schema/tool names are MCP protocol errors; oversized HTTP requests return 413.
-
-- Project/release text and lists are also schema-bounded and revalidated by the existing REST/service layer. Archive inspection retains its normal archive/parser safety limits.
-- For larger files, use the existing multipart REST upload rather than attempting chunked MCP calls. There is no chunk staging, server-path, remote download, or unbounded file tool.
-
-### Avoiding hand-written base64 for AI/agent clients
-
-`file_base64` exists so a small archive can travel inside one MCP JSON-RPC call. It is not meant to be the everyday path for an AI agent: having the model read a local archive, base64-encode it, and paste the result into a tool call wastes context, is slow for anything past a few hundred KiB, and is capped at 8 MiB regardless. The underlying REST routes already accept a normal streaming `multipart/form-data` upload with no base64 step:
-
-```text
-POST /api/v1/projects/{project_id}/inspect       field "file"  -> same result as sourcebucket_inspect_package
-POST /api/v1/projects/{project_id}/versions      field "file"  -> same result as sourcebucket_publish_release
-                                                  fields "name", "version_number", "channel", "changelog",
-                                                  "backend", "loaders" (JSON array), "mc_versions" (JSON array)
-Header: X-API-Key: <your-existing-SourceBucket-API-key>
-```
-
-An agent/MCP client should pair with a generic MCP upload tool that reads a local path and performs that multipart POST itself, instead of round-tripping the bytes through the model. [`@fuwang/mcp-upload`](https://www.npmjs.com/package/@fuwang/mcp-upload) does exactly this (`check_upload` / `upload_file` / `upload_info`) and is not SourceBucket-specific. Example client configuration:
+`sourcebucket_inspect_package` and `sourcebucket_publish_release` never carry archive bytes. Instead they mint a short-lived, single-use **upload ticket**: every business field (filename, and for a release every release field) is declared in the same tool call that also declares the archive's exact `sha256` (lowercase hex) and `size`. The tool's result is not the inspection or the release — it is:
 
 ```json
-{
-  "mcpServers": {
-    "sourcebucket": { "...": "the existing sourcebucket MCP server entry" },
-    "upload": {
-      "command": "npx",
-      "args": ["-y", "@fuwang/mcp-upload"],
-      "env": {
-        "UPLOAD_ALLOWED_DIRS": "C:\\Users\\me\\builds",
-        "UPLOAD_ALLOWED_HOSTS": "your-sourcebucket-host.example",
-        "UPLOAD_HEADERS": "{\"X-API-Key\":\"<your-existing-SourceBucket-API-key>\"}"
-      }
-    }
-  }
-}
+{ "ok": true, "data": { "ticket_id": "upl_...", "upload_url": "https://bucket.example/api/v1/uploads/upl_...<token>", "method": "PUT", "expires_at": 1750000000 } }
 ```
 
-The agent then calls `upload_file` with the local archive path and `https://your-sourcebucket-host.example/api/v1/projects/{project_id}/versions` (plus the other form fields) instead of asking the model to transcode the file. `file_base64` and the two MCP business tools are unchanged and remain the right choice for a small archive or a client that cannot run a second local process.
+An agent with terminal/filesystem access (the normal case: Claude Code, Codex, Kiro, or any coding agent that can shell out) then streams the **exact, unencoded local file** to `upload_url` itself, with no base64 step and no second MCP server to install:
 
-PowerShell client-side preparation example (do not log the encoded result or key):
+```sh
+curl --fail-with-body --request PUT --upload-file ./my-mod-1.1.0.jar "$UPLOAD_URL"
+```
 
 ```powershell
-$bytes = [System.IO.File]::ReadAllBytes(".\my-mod-1.1.0.jar")
-$fileBase64 = [Convert]::ToBase64String($bytes)
+Invoke-WebRequest -Method Put -InFile .\my-mod-1.1.0.jar -Uri $uploadUrl
 ```
 
-Then send a normal tool call using the prepared value:
+**The PUT's own HTTP response is the final result** — the created release (`201`) or the inspection (`200`) — because the PUT is a normal, unauthenticated-by-header REST call: the signed token already in `upload_url` is the one-time capability, scoped and re-authorized against the creating API key's live permissions exactly like a download signed link. Nothing about this adds a standalone upload server; it is the same `/api/v1` the client already calls, through one more route.
+
+- The server revalidates every byte: if the stream's actual length or SHA-256 does not match what the tool call declared, the PUT fails with `400` **and the ticket is already consumed** — mint a fresh one and retry, never retry the same `upload_url`.
+- A ticket is good for **15 minutes** and exactly one PUT attempt, success or failure.
+- Size is bounded by the deployment's normal upload limit (`sourcebucket_workshop_capabilities` reports it as `max_upload_bytes`); there is no separate, smaller MCP-only ceiling anymore.
+- A release conflict (duplicate `version_number` or `filename`) can only be detected once the archive actually arrives, exactly as it always was for the multipart REST path — so it surfaces as the **PUT's** plain REST `409` (`{"error": "...", "code": "VERSION_EXISTS" | "FILENAME_EXISTS", "suggestion": "..."}`), not as an MCP tool error. The ticket-minting call itself only fails for authorization or schema problems.
+- Filenames must still be a plain `.jar`, `.zip`, or `.mrpack` name, never a path. SourceBucket never reads a path on your host, opens an arbitrary server path, or fetches a supplied URL — the agent always initiates the PUT itself.
+
+Compute the hash locally before minting the ticket (do not log the archive path or the resulting URL, which is itself a bearer capability):
+
+```powershell
+$hash = (Get-FileHash .\my-mod-1.1.0.jar -Algorithm SHA256).Hash.ToLower()
+$size = (Get-Item .\my-mod-1.1.0.jar).Length
+```
+
+```sh
+sha256sum my-mod-1.1.0.jar   # first field is the hex digest
+stat -c%s my-mod-1.1.0.jar   # byte size
+```
+
+Then mint the ticket:
 
 ```json
 {
@@ -157,11 +144,14 @@ Then send a normal tool call using the prepared value:
       "mc_versions": ["1.21.1"],
       "loaders": ["fabric"],
       "filename": "my-mod-1.1.0.jar",
-      "file_base64": "<client-prepared-standard-base64>"
+      "sha256": "<lowercase-hex-sha256-from-the-command-above>",
+      "size": 1234567
     }
   }
 }
 ```
+
+Then stream `.\my-mod-1.1.0.jar` to the `upload_url` from the ticket's response, as shown above; its own HTTP status and body are the final result.
 
 `version_number` is the project's release identifier, not a Minecraft version. It need not follow an arbitrary semver-only rule. `mc_versions` must explicitly describe game compatibility; an inspection result is a suggestion to review, not permission to fabricate a game version. `loaders` must be explicitly provided; an empty array is appropriate only when the normal project/package rules allow it.
 
@@ -173,7 +163,7 @@ Business tools provide both MCP `structuredContent` and the same serialized JSON
 { "ok": true, "data": { "id": "created-resource-id" } }
 ```
 
-Normal permission/validation/service failures return HTTP 200 MCP tool results with `isError: true` and:
+Normal permission/validation/service failures — including a ticket request rejected for authorization or schema reasons — return HTTP 200 MCP tool results with `isError: true` and:
 
 ```json
 {
@@ -187,11 +177,11 @@ Normal permission/validation/service failures return HTTP 200 MCP tool results w
 }
 ```
 
-When the shared release service identifies the conflicting field, `error.detail_code` preserves `VERSION_EXISTS` or `FILENAME_EXISTS` alongside the stable `release_conflict` code. The message and suggestion then identify the release version or artifact filename specifically, so a client can ask for the correct iteration. No arbitrary internal backend fields are forwarded.
+When the shared release service identifies the conflicting field, `error.detail_code` preserves `VERSION_EXISTS` or `FILENAME_EXISTS` alongside the stable `release_conflict` code. The message and suggestion then identify the release version or artifact filename specifically, so a client can ask for the correct iteration. No arbitrary internal backend fields are forwarded. **A real duplicate `version_number`/`filename` can only be detected once the archive is actually present**, so for `sourcebucket_publish_release` this specific shape is now what the ticket's `upload_url` PUT returns as a plain REST `409` (see "Upload tickets" above) — the `sourcebucket_publish_release` tool call itself only ever fails this way for a request it can judge before any bytes exist, which a conflict is not.
 
 Other stable business codes include `invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `upload_too_large`, `rate_limited`, and `unavailable`. HTTP authentication failures occur before protocol dispatch (401/403/429); clients must not interpret these as a successful tool call. Unknown tool names, invalid JSON-RPC, and schema-invalid arguments use the SDK's JSON-RPC errors.
 
-For the **same project**, either an existing release `version_number` **or** an existing `filename` rejects publication. MCP delegates to the same shared release path as REST; it never implements overwrite, deletes an earlier release, or treats retry as permission to replace a file. Iterate the release version; rename the built artifact if its filename conflicts. Different releases may target the same `mc_versions`, and names may be reused in different projects subject to normal REST rules. After an uncertain network result, list/get releases to check whether the original operation committed before retrying with new identifiers.
+For the **same project**, either an existing release `version_number` **or** an existing `filename` rejects publication. The ticket's PUT delegates to the same shared release path as REST; it never implements overwrite, deletes an earlier release, or treats retry as permission to replace a file. Iterate the release version and mint a new ticket; rename the built artifact if its filename conflicts. Different releases may target the same `mc_versions`, and names may be reused in different projects subject to normal REST rules. After an uncertain network result (the PUT's connection dropped before a response arrived), list/get releases to check whether the original operation committed before minting another ticket with new identifiers.
 
 ## Development verification
 
@@ -201,4 +191,4 @@ go test ./...
 go build ./cmd/sourcebucket
 ```
 
-The MCP tests exercise official-SDK initialize/notifications/list/call, strict schemas, bounded base64, invalid versions/tools, private disabled responses, mandatory header behavior, once-per-request quota, project/action scopes, revocation/expiry/IP policy, admin toggling, actual release project binding, and duplicate conflict iteration.
+The MCP tests exercise official-SDK initialize/notifications/list/call, strict schemas, upload-ticket minting and consumption (including a hash/size mismatch burning the ticket), invalid versions/tools, private disabled responses, mandatory header behavior, once-per-request quota, project/action scopes, revocation/expiry/IP policy, admin toggling, actual release project binding, and duplicate conflict iteration.

@@ -310,6 +310,26 @@ func (a *SecurityAdapter) RecordDownload(ctx context.Context, id string) error {
 	return securityError(a.service.RecordDownload(ctx, actor, v.ProjectID, id, principal.ip))
 }
 
+// CreateUploadTicket and ConsumeUploadTicket let a caller stream an archive to
+// a scoped, single-use URL instead of embedding it in a tool call. Both defer
+// to the Service for every authorization and storage decision; this adapter
+// only bridges the server's request-scoped actor into it.
+func (a *SecurityAdapter) CreateUploadTicket(ctx context.Context, in security.UploadTicketInput) (string, string, int64, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return "", "", 0, err
+	}
+	id, token, expiresAt, err := a.service.CreateUploadTicket(ctx, actor, in)
+	return id, token, expiresAt, securityError(err)
+}
+func (a *SecurityAdapter) ConsumeUploadTicket(ctx context.Context, raw, ip string) (security.UploadTicketRecord, Principal, error) {
+	record, actor, err := a.service.ConsumeUploadTicket(ctx, raw, ip)
+	if err != nil {
+		return security.UploadTicketRecord{}, Principal{}, securityError(err)
+	}
+	return record, Principal{Name: actor.Username, DisplayName: actor.DisplayName, Avatar: actor.Avatar, Session: !actor.IsAPIKey, identity: actor, ip: ip}, nil
+}
+
 // ValidateDownload is called before opening storage, not after bytes escaped.
 func (a *SecurityAdapter) ValidateDownload(ctx context.Context, v domain.Version) error {
 	actor, err := actorFromContext(ctx)

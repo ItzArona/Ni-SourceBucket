@@ -116,6 +116,39 @@ func signLink(key []byte, id, secret string) string {
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// signUploadTicket uses its own domain separator and ID prefix so an upload
+// ticket token can never be replayed as a download signed link, or vice versa.
+func signUploadTicket(key []byte, id, secret string) string {
+	payload := id + "." + secret
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("nsb-upload-v1\x00" + payload))
+	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func verifyUploadTicket(key []byte, raw string) (string, [32]byte, error) {
+	if len(raw) > 256 {
+		return "", [32]byte{}, ErrUnauthorized
+	}
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || !strings.HasPrefix(parts[0], "upl_") {
+		return "", [32]byte{}, ErrUnauthorized
+	}
+	secret, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil || len(secret) != 32 {
+		return "", [32]byte{}, ErrUnauthorized
+	}
+	provided, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(provided) != sha256.Size {
+		return "", [32]byte{}, ErrUnauthorized
+	}
+	expected := strings.Split(signUploadTicket(key, parts[0], parts[1]), ".")[2]
+	expectedBytes, _ := base64.RawURLEncoding.DecodeString(expected)
+	if !hmac.Equal(expectedBytes, provided) {
+		return "", [32]byte{}, ErrUnauthorized
+	}
+	return parts[0], HashSecret(parts[1]), nil
+}
+
 func verifyLink(key []byte, raw string) (string, [32]byte, error) {
 	if len(raw) > 256 {
 		return "", [32]byte{}, ErrUnauthorized

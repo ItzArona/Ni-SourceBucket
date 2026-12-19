@@ -115,6 +115,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.projectsRoute(w, r)
 		return
 	}
+	if strings.HasPrefix(path, "/api/v1/uploads/") {
+		s.consumeUploadTicket(w, r)
+		return
+	}
 	if strings.HasPrefix(path, "/api/v1/versions/") {
 		s.versionsRoute(w, r)
 		return

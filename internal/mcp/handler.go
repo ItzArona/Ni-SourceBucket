@@ -5,7 +5,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,10 +16,14 @@ import (
 )
 
 const (
-	// MaxFileBytes is deliberately smaller than REST's streaming upload limit.
-	MaxFileBytes      int64 = 8 << 20
-	JSONOverheadBytes int64 = 128 << 10
-	MaxPageSize             = 100
+	// DefaultUploadBytes applies only when the deployment has not configured
+	// its own normal REST upload limit.
+	DefaultUploadBytes int64 = 512 << 20
+	// MCPBodyBytes bounds ordinary tool-call JSON (e.g. a project icon field).
+	// No archive ever travels in this body: a file is streamed separately to
+	// an upload ticket's URL, so this does not need to scale with upload size.
+	MCPBodyBytes int64 = 2 << 20
+	MaxPageSize        = 100
 )
 
 // Operation is an allowlisted business action, never an arbitrary HTTP request.
@@ -30,7 +33,6 @@ type Operation struct {
 	VersionID string
 	Fields    map[string]any
 	Filename  string
-	File      []byte
 	Offset    int
 	Limit     int
 }
@@ -75,17 +77,18 @@ type Page struct {
 	NextOffset *int `json:"next_offset,omitempty"`
 }
 
-// FileLimit also respects a deployment's smaller normal REST upload limit.
+// FileLimit is the ceiling an upload ticket may declare: the deployment's own
+// normal REST upload limit, or DefaultUploadBytes when it has none configured.
 func FileLimit(restLimit int64) int64 {
-	if restLimit > 0 && restLimit < MaxFileBytes {
+	if restLimit > 0 {
 		return restLimit
 	}
-	return MaxFileBytes
+	return DefaultUploadBytes
 }
 
-func JSONLimit(fileLimit int64) int64 {
-	return ((FileLimit(fileLimit) + 2) / 3 * 4) + JSONOverheadBytes
-}
+// JSONLimit bounds the MCP tool-call body itself. It no longer scales with
+// the upload ceiling: every archive now streams to a ticket URL instead.
+func JSONLimit(int64) int64 { return MCPBodyBytes }
 
 // NewHandler uses the official Go SDK for protocol negotiation, JSON-RPC,
 // initialize/initialized, ping, tool discovery, and tool invocation. No session
@@ -147,29 +150,6 @@ func NewHandlerWithProxy(backend Backend, restLimit int64, trustedPublicHost fun
 		}
 		direct.ServeHTTP(w, r)
 	})
-}
-
-func decodeFile(filename, encoded string, limit int64) ([]byte, *ToolError) {
-	if filename == "" || len(filename) > 255 || strings.ContainsAny(filename, "/\\\x00\r\n:") || filename == "." || filename == ".." {
-		return nil, invalid("filename must be a plain .jar, .zip, or .mrpack archive name, never a path")
-	}
-	lower := strings.ToLower(filename)
-	if !strings.HasSuffix(lower, ".jar") && !strings.HasSuffix(lower, ".zip") && !strings.HasSuffix(lower, ".mrpack") {
-		return nil, invalid("filename must end with .jar, .zip, or .mrpack")
-	}
-	if encoded == "" || int64(len(encoded)) > (limit+2)/3*4 {
-		return nil, invalid("file_base64 is empty or exceeds the MCP file limit; use the streaming REST upload for larger files")
-	}
-	// The strict standard alphabet rejects data URLs, URL-safe encoding, and
-	// non-canonical padding. Embedded whitespace is explicitly rejected too.
-	if strings.ContainsAny(encoded, "\r\n\t ") {
-		return nil, invalid("file_base64 must be canonical standard base64 without whitespace or a data URL prefix")
-	}
-	file, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || len(file) == 0 || int64(len(file)) > limit {
-		return nil, invalid("file_base64 must encode a nonempty archive within the MCP file limit")
-	}
-	return file, nil
 }
 
 func invalid(message string) *ToolError {

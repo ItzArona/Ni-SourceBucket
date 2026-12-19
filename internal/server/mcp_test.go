@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -276,17 +278,15 @@ func TestMCPReleaseConflictIsActionableAndNeverOverwrites(t *testing.T) {
 	project := f.project(t, "mcp-publish")
 	_, key := f.token(t, project.ID, []string{security.ActionVersionsWrite, security.ActionVersionsRead}, 50)
 	publish := func(version, filename string) *httptest.ResponseRecorder {
-		return mcpHTTP(f.server, http.MethodPost, "/mcp", mcpCall(t, "publish_release", map[string]any{
-			"project_id": project.ID, "version_number": version, "filename": filename, "file_base64": base64.StdEncoding.EncodeToString(archiveFixture(t)), "mc_versions": []string{"1.21"}, "loaders": []string{"fabric"},
-		}), key, nil, nil)
+		return publishViaMCPTicket(t, f.server, project.ID, key, version, filename)
 	}
 	first := publish("1.0.0", "mod-1.0.0.jar")
-	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"ok":true`) {
+	if first.Code != http.StatusCreated {
 		t.Fatalf("publish failed: %d %s", first.Code, first.Body.String())
 	}
 	for _, values := range [][2]string{{"1.0.0", "mod-renamed.jar"}, {"2.0.0", "mod-1.0.0.jar"}} {
 		response := publish(values[0], values[1])
-		if !strings.Contains(response.Body.String(), `"isError":true`) || !strings.Contains(response.Body.String(), `"code":"release_conflict"`) || !strings.Contains(strings.ToLower(response.Body.String()), "increment release version_number") {
+		if response.Code != http.StatusConflict || !strings.Contains(strings.ToLower(response.Body.String()), "increment version_number") {
 			t.Fatalf("duplicate accepted or not actionable: %d %s", response.Code, response.Body.String())
 		}
 	}
@@ -295,7 +295,44 @@ func TestMCPReleaseConflictIsActionableAndNeverOverwrites(t *testing.T) {
 		t.Fatalf("duplicate overwrote existing release: %+v %v", versions, err)
 	}
 	// A different release targeting the same game version is a valid update.
-	if response := publish("2.0.0", "mod-2.0.0.jar"); !strings.Contains(response.Body.String(), `"ok":true`) {
+	if response := publish("2.0.0", "mod-2.0.0.jar"); response.Code != http.StatusCreated {
 		t.Fatalf("valid same-Minecraft-version update denied: %d %s", response.Code, response.Body.String())
 	}
+}
+
+// publishViaMCPTicket mints a publish upload ticket through the real MCP tool
+// call (exactly as an agent would), then streams the fixture archive to the
+// returned upload_url exactly like curl/Invoke-WebRequest would from a
+// terminal, with no base64 and no archive bytes inside the tool call. The
+// returned response is the PUT's own plain REST result, which is where a
+// release conflict is now detected: it was always deferred until the archive
+// was actually available, the same as the REST multipart path.
+func publishViaMCPTicket(t *testing.T, server *Server, projectID, key, version, filename string) *httptest.ResponseRecorder {
+	t.Helper()
+	archive := archiveFixture(t)
+	sum := sha256.Sum256(archive)
+	minted := mcpHTTP(server, http.MethodPost, "/mcp", mcpCall(t, "publish_release", map[string]any{
+		"project_id": projectID, "version_number": version, "filename": filename,
+		"sha256": hex.EncodeToString(sum[:]), "size": len(archive), "mc_versions": []string{"1.21"}, "loaders": []string{"fabric"},
+	}), key, nil, nil)
+	if minted.Code != http.StatusOK || !strings.Contains(minted.Body.String(), `"ok":true`) {
+		return minted
+	}
+	var envelope struct {
+		Result struct {
+			StructuredContent struct {
+				Data struct {
+					UploadURL string `json:"upload_url"`
+				} `json:"data"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(minted.Body.Bytes(), &envelope); err != nil || envelope.Result.StructuredContent.Data.UploadURL == "" {
+		t.Fatalf("ticket response missing upload_url: %s", minted.Body.String())
+	}
+	const origin = "https://bucket.example"
+	uploadPath := strings.TrimPrefix(envelope.Result.StructuredContent.Data.UploadURL, origin)
+	w := httptest.NewRecorder()
+	server.ServeHTTP(w, httptest.NewRequest(http.MethodPut, uploadPath, bytes.NewReader(archive)))
+	return w
 }

@@ -53,6 +53,30 @@ func (s *Server) projectsRoute(w http.ResponseWriter, r *http.Request) {
 		s.inspectProjectArchive(w, r)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "inspect-ticket" {
+		if _, _, ok := s.authorize(w, r, "projects:write", ""); !ok {
+			return
+		}
+		if !method(w, r, http.MethodPost) {
+			return
+		}
+		s.createInspectTicket(w, r)
+		return
+	}
+	if len(parts) == 4 && parts[2] == "versions" && parts[3] == "upload-ticket" {
+		if !identifier.MatchString(parts[1]) {
+			fail(w, http.StatusBadRequest, "invalid project ID")
+			return
+		}
+		if _, _, ok := s.authorize(w, r, "versions:write", parts[1]); !ok {
+			return
+		}
+		if !method(w, r, http.MethodPost) {
+			return
+		}
+		s.createPublishTicket(w, r, parts[1])
+		return
+	}
 	if len(parts) >= 4 && parts[2] == "versions" {
 		s.nestedVersionRoute(w, r, parts)
 		return
@@ -404,6 +428,15 @@ func (s *Server) uploadVersion(w http.ResponseWriter, r *http.Request, projectID
 		fail(w, http.StatusBadRequest, "file required")
 		return
 	}
+	s.publishFromArchive(w, r, projectID, filename, source, fields)
+}
+
+// publishFromArchive validates and creates a release from an already-received
+// archive on disk, shared by the normal multipart upload and by a completed
+// upload-ticket transfer. The caller is responsible for authorization: this
+// runs after both the generic route's authorize() and a ticket's own
+// re-authorized creator have already approved versions:write for projectID.
+func (s *Server) publishFromArchive(w http.ResponseWriter, r *http.Request, projectID, filename, source string, fields map[string]string) {
 	metadata, err := minecraft.Parse(source, filename)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid Minecraft archive")
@@ -700,6 +733,14 @@ func (s *Server) inspectProjectArchive(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "file required")
 		return
 	}
+	s.inspectArchiveResult(w, filename, source)
+}
+
+// inspectArchiveResult parses an already-received archive on disk and writes
+// the same inspection shape, shared by the normal multipart upload and by a
+// completed upload-ticket transfer. Pure read: it never writes to the
+// database, so unlike publishFromArchive it needs no actor at all.
+func (s *Server) inspectArchiveResult(w http.ResponseWriter, filename, source string) {
 	meta, err := minecraft.Parse(source, filename)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid Minecraft archive")
